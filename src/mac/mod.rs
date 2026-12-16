@@ -45,6 +45,7 @@ pub fn run(preview: bool) -> Result<(), String> {
     if preview {
         return window::run(move |e| ui.handle(e), true);
     }
+    ui.load_curve();
     let mut piano = Piano::new();
     let _audio = audio::start(move |out| render(&mut piano, out))?;
     let mut midi = midi::start().map_err(|e| eprintln!("{e}")).ok();

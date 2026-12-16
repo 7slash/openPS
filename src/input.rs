@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 use openps::{HIGH, LOW, Piano};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicUsize, Ordering::*};
+use std::sync::atomic::{
+    AtomicBool, AtomicI8, AtomicU8, AtomicU16, AtomicU32, AtomicUsize, Ordering::*,
+};
 
 // A message is [source bit, command, note/controller, value]. Zero represents
 // a slot that hasn't been published yet.
@@ -151,11 +153,36 @@ impl Holds {
 
 static QUEUE: Queue = Queue::new();
 static HOLDS: Holds = Holds::new();
+static CURVE: AtomicI8 = AtomicI8::new(0);
+static LAST_STRIKE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_curve(percent: i8) {
+    CURVE.store(percent.clamp(-100, 100), Relaxed);
+}
+
+pub fn last_strike() -> u8 {
+    LAST_STRIKE.load(Relaxed)
+}
+
+// Negative settings give a quieter strike. Keep zero reserved for release
+// and retain the full dynamic range even at the extremes of the knob.
+pub fn velocity(raw: u8, percent: i8) -> u8 {
+    if raw == 0 || percent == 0 {
+        return raw;
+    }
+    let exponent = (-f32::from(percent) / 100.).exp2();
+    (1. + 126. * (f32::from(raw - 1) / 126.).powf(exponent)).round() as u8
+}
 
 pub fn midi(status: u8, a: u8, b: u8) {
     match status & 0xf0 {
         0x80 => QUEUE.push([MIDI, NOTE, a, 0]),
-        NOTE => QUEUE.push([MIDI, NOTE, a, b]),
+        NOTE if (LOW..=HIGH).contains(&a) => {
+            if b > 0 {
+                LAST_STRIKE.store(b, Relaxed);
+            }
+            QUEUE.push([MIDI, NOTE, a, velocity(b, CURVE.load(Relaxed))]);
+        }
         CC if matches!(a, 64 | 66 | 67 | 120 | 121 | 123) => QUEUE.push([MIDI, CC, a, b]),
         _ => {}
     }
@@ -199,6 +226,22 @@ pub fn drain(piano: &mut Piano) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curves_are_monotone_and_preserve_releases_and_endpoints() {
+        for curve in -100..=100 {
+            assert_eq!(velocity(0, curve), 0);
+            assert_eq!(velocity(1, curve), 1);
+            assert_eq!(velocity(127, curve), 127);
+            for v in 1..127 {
+                assert_eq!(velocity(v, 0), v);
+                assert!(velocity(v, curve) <= velocity(v + 1, curve));
+                assert!(velocity(v, curve) >= 1);
+            }
+        }
+        assert_eq!(velocity(64, -50), 48);
+        assert!(velocity(64, 50) > 64);
+    }
 
     #[test]
     fn holds_survive_another_sources_release_and_reset() {

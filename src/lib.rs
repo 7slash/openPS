@@ -34,7 +34,7 @@ impl Default for Settings {
         Self {
             lid: 1.,
             felt: 0.5,
-            room: 0.38,
+            room: 0.46,
             volume: 0.72,
         }
     }
@@ -60,7 +60,7 @@ impl Default for Piano {
 impl Piano {
     pub fn new() -> Self {
         Self {
-            courses: (LOW..=HIGH).map(Course::new).collect(),
+            courses: strings::keyboard(),
             pedals: Pedals::default(),
             board: Board::new(),
             air: Air::new(),
@@ -157,13 +157,16 @@ impl Piano {
             let mut force = [0.; 2];
             let mut action = [0.; 2];
             let [l, r] = self.board.velocity;
-            for course in &mut self.courses {
+            for (index, course) in self.courses.iter_mut().enumerate() {
                 let [a, b] = course.weights;
                 let (f, k) = course.step(a * l + b * r, self.pedals, stiffness);
                 force[0] += a * f;
                 force[1] += b * f;
-                action[0] += a * k;
-                action[1] += b * k;
+                if k.abs() > 1e-7 {
+                    self.board.excite_case(index, k);
+                    action[0] += a * k;
+                    action[1] += b * k;
+                }
             }
             let pressure = self.board.respond(force, action);
             let stereo = self.air.radiate(pressure, s.lid, s.room);
@@ -180,7 +183,7 @@ impl Piano {
                 0
             };
             *output = stereo.map(|x| {
-                let level = x * s.volume * s.volume * 0.0195;
+                let level = x * s.volume * s.volume * 0.0225;
                 // Linear to -3 dBFS, then a continuous soft knee.
                 let excess = (level.abs() - 0.7).max(0.);
                 level.signum() * (level.abs().min(0.7) + excess / (1. + excess / 0.29))

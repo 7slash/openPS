@@ -16,6 +16,14 @@ Open **dist/openPS.app** on this Mac. Start with the **A**, **D** and **G** keys
 | Escape | Silence all notes and clear the pedals and room tail. |
 | Command-Q | Quit. |
 
+### Adjust a sensitive MIDI keyboard
+
+Play a few notes and watch **MIDI in → out** in the toolbar. Drag the **MIDI curve** graph down or left for a softer response and up or right for a louder response. Try **50% softer** to start. A strike of 64 will then send 48 to the hammer model. The percentage describes how far the curve is bent, not a fixed reduction in volume. The graph previews the mapping of the most recent incoming velocity as you adjust it. Before the first strike it previews velocity 64.
+
+**Reset** restores the default linear response. The curve applies only to MIDI note-on velocity. It preserves releases, pedal values, minimum and maximum strikes, mouse dynamics and the computer keyboard's velocity control. It is shared across controllers and stored in `~/Library/Application Support/openPS/midi-curve` when you finish dragging.
+
+### Audio and MIDI
+
 The app sends stereo sound to the Mac's default audio output. The volume slider affects only openPS. The three lid positions change the direct sound and the reflected path. Hammer felt changes the strike, and Room sets the contribution of wall reflections.
 
 Plug in a MIDI controller before or during play. The host scans CoreMIDI every second and accepts notes 21–108 on all channels, with independent velocity for each strike. CC64 is continuous sustain, CC66 is sostenuto and CC67 is soft. CC120, 121 and 123 are supported. All MIDI devices and channels share one set of held notes and pedals. Unplugging a device releases the MIDI holds across devices. Keyboard and mouse holds are tracked separately. MIDI events take effect at the next audio buffer boundary.

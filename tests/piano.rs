@@ -172,3 +172,36 @@ fn una_corda_and_felt_change_hammer_response() {
     );
     assert_ne!(hard, normal);
 }
+
+#[test]
+fn treble_attack_leaves_an_audible_sustain() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        room: 0.,
+        ..Default::default()
+    });
+    for note in [84, 91, 96, 100, 104] {
+        piano.silence();
+        piano.note_on(note, 80);
+        let signal = play(&mut piano, RATE * 3 / 10);
+        let onset = power(&signal[..RATE * 3 / 100]);
+        let sustain = power(&signal[RATE / 5..]);
+        assert!(sustain > onset * 0.06, "short treble sustain at {note}");
+        assert!(onset < 0.004, "excessive onset at {note}");
+    }
+}
+
+#[test]
+fn quiet_treble_notes_grow_with_velocity() {
+    let mut piano = Piano::new();
+    for note in (72..=108).step_by(3) {
+        let mut last = 0.;
+        for velocity in [1, 12, 24, 48, 80, 112, 127] {
+            piano.silence();
+            piano.note_on(note, velocity);
+            let level = power(&play(&mut piano, RATE / 10)[RATE / 40..]);
+            assert!(level > last, "note {note}, velocity {velocity}");
+            last = level;
+        }
+    }
+}

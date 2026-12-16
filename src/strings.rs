@@ -13,6 +13,7 @@ struct Scale {
     count: usize,
     hammer_g: f32,
     stiffness: f32,
+    surface: f32,
     strike: f32,
 }
 
@@ -29,13 +30,8 @@ fn curve(note: u8, knots: &[(u8, f32)]) -> f32 {
 impl Scale {
     fn new(note: u8) -> Self {
         let n = note as f32 - 69.0;
-        let cents = if n < 0.0 {
-            17.0 * (n / 48.0).powi(3)
-        } else {
-            31.0 * (n / 39.0).powi(3)
-        };
         Self {
-            hz: 440.0 * (n / 12.0 + cents / 1200.0).exp2(),
+            hz: 440.0 * (n / 12.0).exp2(),
             length: curve(
                 note,
                 &[
@@ -81,16 +77,30 @@ impl Scale {
                 note,
                 &[(21, 11.8), (48, 9.7), (69, 7.7), (90, 5.4), (108, 3.9)],
             ),
-            // Total normal force in N at 1 mm compression.
+            // Initial tangent of the felt (N/mm). The short treble
+            // contacts still need a finite restoring force at pianissimo.
+            surface: curve(
+                note,
+                &[
+                    (21, 0.36),
+                    (48, 1.25),
+                    (60, 4.),
+                    (72, 26.),
+                    (84, 90.),
+                    (96, 280.),
+                    (108, 790.),
+                ],
+            ),
+            // Additional nonlinear force in N at 1 mm compression.
             stiffness: curve(
                 note,
                 &[
                     (21, 24.),
-                    (42, 72.),
-                    (60, 270.),
-                    (78, 1100.),
-                    (96, 7200.),
-                    (108, 27500.),
+                    (42, 50.),
+                    (60, 190.),
+                    (78, 700.),
+                    (96, 4300.),
+                    (108, 23500.),
                 ],
             ),
             strike: curve(
@@ -105,6 +115,53 @@ impl Scale {
             ),
         }
     }
+
+    fn inharmonicity(&self) -> f32 {
+        let bending = YOUNG * PI * (self.core_mm * 0.001).powi(4) / 64.;
+        PI * PI * bending / (self.tension * self.length.powi(2))
+    }
+
+    // Cents above the harmonic multiple of the fundamental.
+    fn excess(&self, k: f32) -> f32 {
+        let b = self.inharmonicity();
+        600. * ((1. + b * k * k) / (1. + b)).log2()
+    }
+}
+
+const YOUNG: f32 = 2.0e11;
+
+fn octave_width(note: u8, lower: &Scale, upper: &Scale) -> f32 {
+    // Match partial 2k of the lower note to partial k of the upper.
+    // Move smoothly between 6:3 (bass), 4:2 (middle) and 2:1 (treble).
+    let width = |k| lower.excess(2. * k) - upper.excess(k);
+    let bass = ((57. - note as f32) / 14.).clamp(0., 1.);
+    let treble = ((note as f32 - 57.) / 12.).clamp(0., 1.);
+    width(2.) * (1. - bass - treble) + width(3.) * bass + width(1.) * treble
+}
+
+pub(super) fn keyboard() -> Vec<Course> {
+    use crate::{HIGH, LOW};
+    let mut scales: Vec<_> = (LOW..=HIGH).map(Scale::new).collect();
+    let width = |i: usize| octave_width(LOW + i as u8, &scales[i], &scales[i + 12]);
+    let mut cents = [0.; (HIGH - LOW + 1) as usize];
+    let a4 = (69 - LOW) as usize;
+    // Temper A3..A4 evenly within its stretched octave, keeping A4 at 440.
+    for step in 1..12 {
+        cents[a4 - step] = -width(a4 - 12) * step as f32 / 12.;
+    }
+    for i in (0..=a4 - 12).rev() {
+        cents[i] = cents[i + 12] - width(i);
+    }
+    for i in a4 + 1..scales.len() {
+        cents[i] = cents[i - 12] + width(i - 12);
+    }
+    for (scale, shift) in scales.iter_mut().zip(cents) {
+        scale.hz *= (shift / 1200.).exp2();
+    }
+    (LOW..=HIGH)
+        .zip(scales)
+        .map(|(n, s)| Course::new(n, s))
+        .collect()
 }
 
 // Four partials advanced together. q = angular_frequency * displacement,
@@ -131,9 +188,7 @@ struct Wire {
 impl Wire {
     fn new(scale: &Scale, cents: f32) -> Self {
         let hz = scale.hz * (cents / 1200.).exp2();
-        let young = 2.0e11;
-        let bending = young * PI * (scale.core_mm * 0.001).powi(4) / 64.;
-        let b = PI * PI * bending / (scale.tension * scale.length.powi(2));
+        let b = scale.inharmonicity();
         let speed = 2. * hz * scale.length / (1. + b).sqrt();
         let density = scale.tension / speed.powi(2); // effective kg/m, including winding
         let inv_mass = 2. / (density * scale.length);
@@ -155,10 +210,11 @@ impl Wire {
                 * (-0.5 * (n * PI * patch / scale.length).powi(2)).exp();
             // Frequency-dependent losses in addition to energy leaving via the bridge.
             let loss = 0.15
-                + 0.00032 * hz
-                + 0.00020 * freq
-                + 1.7e-7 * freq * freq
-                + 0.012 * (n - 1.).powf(1.3);
+                + 0.00045 * hz
+                + 0.00012 * freq
+                + 1.05e-7 * freq * freq
+                + 0.033 * (n - 1.).powf(1.24)
+                + 0.00145 * (freq - hz);
             let decay = (-loss * DT).exp();
             let (s, c) = (omega * DT).sin_cos();
             let j = i % 4;
@@ -178,7 +234,7 @@ impl Wire {
             if i < 4 {
                 // The second polarization is weakly excited by a slightly
                 // oblique strike. Reduced bridge motion lets it ring on.
-                let ratio = 1. + 0.00052 * (1. + 0.24 * cents);
+                let ratio = 1. + 0.00044 * (1. + 0.34 * cents);
                 let (s, c) = (omega * DT * ratio).sin_cos();
                 lateral.sin[j] = s * decay;
                 lateral.cos[j] = c * decay;
@@ -189,7 +245,7 @@ impl Wire {
                 // Quasi-static extension from the integral of squared slope.
                 // Retain low modes only, below half Nyquist before squaring.
                 if freq < 11_500. {
-                    axial[j] = 0.10 * young * area / (4. * (speed * dispersion).powi(2));
+                    axial[j] = 0.10 * YOUNG * area / (4. * (speed * dispersion).powi(2));
                 }
             }
         }
@@ -266,7 +322,56 @@ struct Action {
     shifted: bool,
 }
 
+// Lowest common mode of the three short, undamped wire tails behind a
+// treble bridge pin. This end is excited only by bridge motion. Its length
+// and losses are estimates, not a measured CFX termination map.
+#[derive(Default)]
+struct Duplex {
+    q: f32,
+    v: f32,
+    c: f32,
+    s: f32,
+    port: f32,
+    drive: f32,
+}
+
+impl Duplex {
+    fn new(note: u8, scale: &Scale) -> Self {
+        let divisor = match note {
+            ..=61 => return Self::default(),
+            62..=72 => 5.,
+            73..=83 => 4.,
+            84..=95 => 3.,
+            _ => 2.,
+        };
+        let length = scale.length / divisor;
+        let b = scale.inharmonicity();
+        let speed = 2. * scale.hz * scale.length / (1. + b).sqrt();
+        let dispersion = (1. + b * divisor * divisor).sqrt();
+        let hz = speed * dispersion / (2. * length);
+        let mass = 1.5 * length * scale.tension / speed.powi(2);
+        let port = 3. * scale.tension / (speed * dispersion);
+        let (s, c) = (TAU * hz * DT).sin_cos();
+        let decay = (-(8. + 0.003 * hz) * DT).exp();
+        Self {
+            q: 0.,
+            v: 0.,
+            s: s * decay,
+            c: c * decay,
+            port,
+            drive: port * DT / mass,
+        }
+    }
+    fn step(&mut self, speed: f32) -> f32 {
+        let q = self.q - self.drive * speed;
+        self.q = self.c * q + self.s * self.v;
+        self.v = self.c * self.v - self.s * q;
+        self.port * self.q
+    }
+}
+
 pub(super) struct Course {
+    duplex: Duplex,
     wires: Vec<Wire>,
     scale: Scale,
     action: Action,
@@ -281,12 +386,13 @@ pub(super) struct Course {
 }
 
 impl Course {
-    pub fn new(note: u8) -> Self {
-        let scale = Scale::new(note);
+    fn new(note: u8, scale: Scale) -> Self {
         let spread = curve(
             note,
-            &[(21, 1.6), (51, 1.2), (69, 0.9), (93, 0.43), (108, 0.31)],
-        ) * (1. + 0.17 * (note as f32 * 4.1).sin());
+            &[(21, 1.0), (51, 0.60), (69, 0.4), (93, 0.27), (108, 0.19)],
+        ) * (1. + 0.13 * (note as f32 * 4.1).sin());
+        // Limit the beat rate between the outer two wires in the high treble.
+        let spread = spread.min(205. / scale.hz);
         let offsets: &[f32] = match scale.count {
             1 => &[0.],
             2 => &[-0.66, 0.66],
@@ -298,12 +404,28 @@ impl Course {
             .collect();
         let angle = 0.26 + 1.05 * (note - 21) as f32 / 87.;
         Self {
+            duplex: Duplex::new(note, &scale),
             wires,
             scale,
             action: Action::default(),
             held: false,
             captured: false,
-            weights: [angle.cos(), angle.sin()],
+            // Approximate the fall in bridge mobility towards the stiff,
+            // short treble end. The same lever maps force and return motion.
+            weights: [angle.cos(), angle.sin()].map(|w| {
+                w * curve(
+                    note,
+                    &[
+                        (21, 1.),
+                        (48, 1.),
+                        (60, 0.95),
+                        (72, 0.8),
+                        (84, 0.54),
+                        (96, 0.39),
+                        (108, 0.4),
+                    ],
+                )
+            }),
             undamped: note >= 89,
             damper: 1.,
             mute: curve(note, &[(21, 23.), (45, 40.), (72, 67.), (88, 88.)]) * DT,
@@ -340,6 +462,12 @@ impl Course {
     }
 
     pub fn clear(&mut self) {
+        self.duplex.q = 0.;
+        self.duplex.v = 0.;
+        self.damp();
+    }
+
+    fn damp(&mut self) {
         for wire in &mut self.wires {
             wire.clear();
         }
@@ -372,16 +500,21 @@ impl Course {
                 continue;
             }
             // Viscoelastic loss: unloading exerts less force than loading.
-            let k = stiffness * (1. + 0.075 * relative).clamp(0.55, 1.55);
+            let loading = (1. + 0.075 * relative).clamp(0.55, 1.55);
+            let k = stiffness * loading;
+            let linear = self.scale.surface * loading * (0.76 + 0.24 * felt.sqrt()) / count as f32;
             let compliance = count as f32 / 3000.
                 + 250. * DT * DT * (wire.contact_inv_mass + inv_h * count as f32);
-            let mut compression = gap.min((gap / (compliance * k)).cbrt());
+            let mut compression =
+                (gap / (1. + compliance * linear)).min((gap / (compliance * k)).cbrt());
             for _ in 0..4 {
                 let slope = compliance * k * compression * compression;
-                compression = (gap + 2. * slope * compression) / (1. + 3. * slope);
+                compression =
+                    (gap + 2. * slope * compression) / (1. + compliance * linear + 3. * slope);
             }
             // Bound roundoff in the solve by the available deflection.
-            impulses[i] = DT * (k * compression.powi(3)).min(gap / compliance);
+            impulses[i] =
+                DT * (linear * compression + k * compression.powi(3)).min(gap / compliance);
             work += impulses[i] * relative;
             kinetic += 0.5 * wire.contact_inv_mass * impulses[i].powi(2);
         }
@@ -413,13 +546,14 @@ impl Course {
     }
 
     pub fn step(&mut self, bridge: f32, pedals: Pedals, felt: f32) -> (f32, f32) {
+        let tail = self.duplex.step(bridge);
         let lift = if self.held || self.captured || self.undamped {
             1.
         } else {
             pedals.sustain
         };
         if !self.full && lift <= 0. && self.damper == 1. {
-            return (0., 0.);
+            return (tail, 0.);
         }
         let target = (1. - lift).powi(3);
         self.damper += (target - self.damper) * 0.004;
@@ -430,8 +564,8 @@ impl Course {
         if target > 0.97 {
             self.quiet_steps += 1;
             if self.quiet_steps as f32 * self.mute > 13. {
-                self.clear();
-                return (0., 0.);
+                self.damp();
+                return (tail, 0.);
             }
         } else {
             self.quiet_steps = 0;
@@ -446,7 +580,7 @@ impl Course {
                 a.key_speed = 0.;
             }
         }
-        let knock = a.impact;
+        let mut knock = a.impact * if a.impact < 0. { 0.25 } else { 1. };
         a.impact *= 0.92;
         if a.travel > 0. {
             a.travel -= a.speed * DT;
@@ -461,6 +595,9 @@ impl Course {
         let mut force = 0.;
         if a.active && a.travel <= 0. {
             let impulses = self.strike(felt);
+            // The rapid reaction through the hammer and action also drives
+            // the case. Short high-string pulses excite its higher modes.
+            knock += 0.027 * impulses.iter().sum::<f32>() / DT;
             for (i, wire) in self.wires.iter_mut().enumerate() {
                 force += wire.advance::<true>(bridge, damping, impulses[i], true);
             }
@@ -469,13 +606,33 @@ impl Course {
                 force += wire.advance::<false>(bridge, damping, 0., self.full);
             }
         }
-        (force, knock)
+        (force + tail, knock)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{LOW, Piano, RATE};
+
+    #[test]
+    fn octaves_follow_the_partial_pairs_and_reference_pitch() {
+        let keys = super::keyboard();
+        let scale = |note: u8| &keys[(note - LOW) as usize].scale;
+        assert_eq!(scale(69).hz, 440.);
+        for (note, k) in [(21, 3.), (36, 3.), (57, 2.), (69, 1.), (84, 1.), (96, 1.)] {
+            let partial = |n, k: f32| {
+                let s = scale(n);
+                let b = s.inharmonicity();
+                s.hz * k * ((1. + b * k * k) / (1. + b)).sqrt()
+            };
+            let ratio = partial(note, 2. * k) / partial(note + 12, k);
+            assert!((1200. * ratio.log2()).abs() < 0.002, "note {note}");
+        }
+        for keys in keys.windows(2) {
+            let semitone = 1200. * (keys[1].scale.hz / keys[0].scale.hz).log2();
+            assert!((99.0..103.0).contains(&semitone), "{semitone}");
+        }
+    }
 
     #[test]
     fn unstruck_open_strings_pick_up_energy_through_the_bridge() {

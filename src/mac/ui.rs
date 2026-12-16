@@ -91,14 +91,35 @@ enum Drag {
     None,
     Keys,
     Volume,
+    Curve(f64, i8),
     Dial(usize, f64, f64),
 }
+
+fn curve_path() -> Option<std::path::PathBuf> {
+    Some(
+        std::path::PathBuf::from(std::env::var_os("HOME")?)
+            .join("Library/Application Support/openPS/midi-curve"),
+    )
+}
+
+fn save_curve(value: i8) -> std::io::Result<()> {
+    if let Some(path) = curve_path() {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, value.to_string())?;
+    }
+    Ok(())
+}
+
 pub struct Ui {
     pub devices: Option<usize>,
     pub settings: Settings,
     layout: Layout,
     base: u8,
     velocity: u8,
+    curve: i8,
+    last: u8,
     drag: Drag,
     mouse: Option<u8>,
     held: [bool; 88],
@@ -118,6 +139,8 @@ impl Ui {
             layout: Layout::new(1140., 690.),
             base: 60,
             velocity: VELOCITY,
+            curve: 0,
+            last: 0,
             drag: Drag::None,
             mouse: None,
             held: [false; 88],
@@ -129,6 +152,15 @@ impl Ui {
             help: false,
         }
     }
+    pub fn load_curve(&mut self) {
+        self.curve = curve_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| s.trim().parse::<i8>().ok())
+            .unwrap_or(0)
+            .clamp(-100, 100);
+        input::set_curve(self.curve);
+    }
+
     pub fn handle(&mut self, e: Event) {
         let s = self.layout.scale;
         match e {
@@ -146,8 +178,10 @@ impl Ui {
                 let meter = peak.sqrt().max(self.meter * 0.87);
                 let held = std::array::from_fn(|i| input::held(i as u8 + LOW));
                 let pedals = PEDALS.map(|(cc, _, _)| input::pedal_value(cc));
+                let last = input::last_strike();
                 if held != self.held
                     || pedals != self.pedals
+                    || last != self.last
                     || (meter * 41.).round() != (self.meter * 41.).round()
                 {
                     window::redraw();
@@ -155,6 +189,7 @@ impl Ui {
                 self.meter = meter;
                 self.held = held;
                 self.pedals = pedals;
+                self.last = last;
             }
             Event::Down(x, y) => self.down(x / s, y / s),
             Event::Drag(x, y) => self.motion(x / s, y / s),
@@ -163,7 +198,15 @@ impl Ui {
             Event::Blur => self.blur(),
         }
     }
+    fn save_curve(&self) {
+        if let Err(err) = save_curve(self.curve) {
+            eprintln!("Could not save MIDI curve: {err}");
+        }
+    }
     fn up(&mut self) {
+        if matches!(self.drag, Drag::Curve(..)) {
+            self.save_curve();
+        }
         if let Some(n) = self.mouse.take() {
             input::mouse(n, 0);
         }
@@ -259,7 +302,13 @@ impl Ui {
             return;
         }
         if y < 65. {
-            if x > l.w - 65. {
+            if (184.0..417.0).contains(&x) {
+                self.drag = Drag::Curve(x - y, self.curve);
+            } else if (556.0..616.0).contains(&x) && (16.0..50.0).contains(&y) {
+                self.curve = 0;
+                input::set_curve(0);
+                self.save_curve();
+            } else if x > l.w - 65. {
                 self.help = true;
             } else if x > l.w - 270. && x < l.w - 132. {
                 self.drag = Drag::Volume;
@@ -304,6 +353,11 @@ impl Ui {
     }
     fn motion(&mut self, x: f64, y: f64) {
         match self.drag {
+            Drag::Curve(start, initial) => {
+                let value = (initial as f64 + x - y - start).round().clamp(-100., 100.) as i8;
+                self.curve = if value.abs() <= 2 { 0 } else { value };
+                input::set_curve(self.curve);
+            }
             Drag::Keys => {
                 let hit = self.layout.hit(x, y);
                 if self.mouse != hit.map(|v| v.0) {
@@ -343,6 +397,7 @@ impl Ui {
             c.line(&[(x, 45. - b), (x, 45.)], 2.2, GOLD);
         }
         c.text("openPS", (66., 40.), 21., Bold, Left, WHITE);
+        self.draw_curve(c);
         let mx = w - 464.;
         let (status, color) = match self.devices {
             None => ("MIDI unavailable".into(), 0xe89077),
@@ -610,7 +665,7 @@ impl Ui {
                 "Hold soft, sostenuto or sustain. Click to latch.",
             ),
             ("Dials", "Drag up or right to increase a value."),
-            ("MIDI", "All inputs use their own note velocities."),
+            ("MIDI curve", "Drag down for softer notes, up for louder."),
             ("Esc", "Silence all strings, pedals and room reflections."),
         ]
         .iter()
@@ -620,6 +675,62 @@ impl Ui {
             c.text(label, (x + 30., base), 14., Bold, Left, GOLD);
             c.text(detail, (x + 175., base), 14., Normal, Left, WHITE);
         }
+    }
+
+    fn draw_curve(&self, c: &Canvas) {
+        c.rect(165., 16., 1., 34., EDGE);
+        c.text("MIDI curve", (190., 28.), 14., Normal, Left, WHITE);
+        let amount = match self.curve {
+            0 => "Linear".to_owned(),
+            v if v < 0 => format!("{}% softer", -v),
+            v => format!("{v}% louder"),
+        };
+        c.text(&amount, (190., 48.), 13., Normal, Left, GOLD);
+        c.round(289., 10., 124., 46., 6., EDGE);
+        c.round(290., 11., 122., 44., 5., BG);
+        let point = |v: u8| {
+            (
+                298. + 106. * v as f64 / 127.,
+                49. - 32. * input::velocity(v, self.curve) as f64 / 127.,
+            )
+        };
+        c.line(&[point(0), point(127)], 1., 0x595b5b);
+        let path: [_; 128] = std::array::from_fn(|i| point(i as u8));
+        c.line(&path, 1.8, GOLD);
+        let raw = if self.last == 0 { 64 } else { self.last };
+        let (x, y) = point(raw);
+        c.circle(x, y, 4., BG);
+        c.circle(x, y, 3., if self.last == 0 { GOLD } else { 0x8fd5a1 });
+        c.text(
+            if self.last == 0 {
+                "Drag ↓ softer"
+            } else {
+                "MIDI in → out"
+            },
+            (432., 27.),
+            13.,
+            Normal,
+            Left,
+            DIM,
+        );
+        c.text(
+            &format!("{} → {}", raw, input::velocity(raw, self.curve)),
+            (432., 48.),
+            15.,
+            Normal,
+            Left,
+            WHITE,
+        );
+        c.round(556., 18., 60., 30., 6., EDGE);
+        c.round(557., 19., 58., 28., 5., BAR);
+        c.text(
+            "Reset",
+            (586., 38.),
+            13.,
+            Normal,
+            Center,
+            if self.curve == 0 { DIM } else { GOLD },
+        );
     }
 }
 
