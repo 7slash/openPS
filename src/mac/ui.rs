@@ -1,0 +1,666 @@
+#![forbid(unsafe_code)]
+use super::canvas::{Align::*, Canvas, Font::*, mix};
+use super::window::{self, Event};
+use crate::input;
+use openps::{HIGH, LOW, Settings};
+use std::f64::consts::PI;
+use std::sync::atomic::Ordering::Relaxed;
+
+const BG: u32 = 0x191b1c;
+const BAR: u32 = 0x121415;
+const GOLD: u32 = 0xebc58b;
+const WHITE: u32 = 0xebeae5;
+const DIM: u32 = 0xa6a9a9;
+const EDGE: u32 = 0x383b3c;
+const VELOCITY: u8 = 82;
+const CODES: [u16; 18] = [
+    0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 31, 37, 35, 41, 39,
+];
+const LABELS: [&str; 18] = [
+    "A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J", "K", "O", "L", "P", ";", "'",
+];
+const PEDALS: [(u8, &str, &str); 3] = [
+    (67, "Soft", "C"),
+    (66, "Sostenuto", "V"),
+    (64, "Sustain", "Space"),
+];
+const PEDAL_CODES: [u16; 3] = [8, 9, 49];
+
+pub fn black(n: u8) -> bool {
+    matches!(n % 12, 1 | 3 | 6 | 8 | 10)
+}
+
+#[derive(Clone, Copy)]
+struct Layout {
+    scale: f64,
+    w: f64,
+    h: f64,
+}
+impl Layout {
+    fn new(width: f64, height: f64) -> Self {
+        let scale = (width / 1140.).min(height / 690.);
+        Self {
+            scale,
+            w: width / scale,
+            h: height / scale,
+        }
+    }
+    fn cy(self) -> f64 {
+        (self.h - 174.) / 2.
+    }
+    fn keyboard(self) -> f64 {
+        self.h - 171.
+    }
+    fn strip(self) -> f64 {
+        self.keyboard() - 38.
+    }
+    fn dial(self, i: usize) -> (f64, f64) {
+        (self.w - 209., self.cy() - 101. + i as f64 * 101.)
+    }
+    fn lid(self) -> f64 {
+        self.cy() + 72.
+    }
+    fn pedal(self, i: usize) -> (f64, f64) {
+        let x = self.w * 0.5;
+        [(x - 190., 95.), (x - 86., 132.), (x + 55., 135.)][i]
+    }
+    fn keys(self) -> impl Iterator<Item = (u8, f64, f64, f64)> {
+        let step = (self.w - 48.) / 52.;
+        let mut i = 0;
+        (LOW..=HIGH).map(move |n| {
+            let x = 24. + i as f64 * step;
+            if black(n) {
+                (n, x - 0.317 * step, step * 0.634, 93.)
+            } else {
+                i += 1;
+                (n, x, step, 151.)
+            }
+        })
+    }
+    fn hit(self, x: f64, y: f64) -> Option<(u8, f64)> {
+        let top = self.keyboard();
+        self.keys()
+            .filter(|&(_, left, w, h)| x >= left && x < left + w && y >= top && y <= top + h)
+            .max_by_key(|&(n, _, _, _)| black(n))
+            .map(|(n, _, _, h)| (n, (y - top) / h))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    None,
+    Keys,
+    Volume,
+    Dial(usize, f64, f64),
+}
+pub struct Ui {
+    pub devices: Option<usize>,
+    pub settings: Settings,
+    layout: Layout,
+    base: u8,
+    velocity: u8,
+    drag: Drag,
+    mouse: Option<u8>,
+    held: [bool; 88],
+    key_notes: [Option<u8>; 18],
+    latches: [bool; 3],
+    pedal_keys: [bool; 3],
+    pedals: [u8; 3],
+    meter: f64,
+    help: bool,
+}
+
+impl Ui {
+    pub fn new() -> Self {
+        Self {
+            devices: Some(0),
+            settings: Settings::default(),
+            layout: Layout::new(1140., 690.),
+            base: 60,
+            velocity: VELOCITY,
+            drag: Drag::None,
+            mouse: None,
+            held: [false; 88],
+            key_notes: [None; 18],
+            latches: [false; 3],
+            pedal_keys: [false; 3],
+            pedals: [0; 3],
+            meter: 0.,
+            help: false,
+        }
+    }
+    pub fn handle(&mut self, e: Event) {
+        let s = self.layout.scale;
+        match e {
+            Event::Draw {
+                canvas,
+                width,
+                height,
+            } => {
+                self.layout = Layout::new(width, height);
+                let scale = self.layout.scale;
+                canvas.group([scale, 0., 0., scale, 0., 0.], || self.draw(canvas));
+            }
+            Event::Tick => {
+                let peak = f32::from_bits(super::PEAK.swap(0, Relaxed)) as f64;
+                let meter = peak.sqrt().max(self.meter * 0.87);
+                let held = std::array::from_fn(|i| input::held(i as u8 + LOW));
+                let pedals = PEDALS.map(|(cc, _, _)| input::pedal_value(cc));
+                if held != self.held
+                    || pedals != self.pedals
+                    || (meter * 41.).round() != (self.meter * 41.).round()
+                {
+                    window::redraw();
+                }
+                self.meter = meter;
+                self.held = held;
+                self.pedals = pedals;
+            }
+            Event::Down(x, y) => self.down(x / s, y / s),
+            Event::Drag(x, y) => self.motion(x / s, y / s),
+            Event::Up(_x, _y) => self.up(),
+            Event::Key(code, down) => self.key(code, down),
+            Event::Blur => self.blur(),
+        }
+    }
+    fn up(&mut self) {
+        if let Some(n) = self.mouse.take() {
+            input::mouse(n, 0);
+        }
+        self.drag = Drag::None;
+    }
+    fn blur(&mut self) {
+        self.up();
+        for slot in &mut self.key_notes {
+            if let Some(n) = slot.take() {
+                input::key(n, 0);
+            }
+        }
+        for i in 0..3 {
+            if self.pedal_keys[i] {
+                self.pedal_keys[i] = false;
+                self.pedal(i);
+            }
+        }
+    }
+    fn panic(&mut self) {
+        self.latches = [false; 3];
+        self.blur();
+        input::panic_off();
+    }
+    fn pedal(&self, i: usize) {
+        input::pedal(
+            PEDALS[i].0,
+            if self.pedal_keys[i] || self.latches[i] {
+                127
+            } else {
+                0
+            },
+        );
+    }
+    fn octave(&mut self, delta: i16) {
+        let base = (self.base as i16 + delta * 12).clamp(12, 96) as u8;
+        if base != self.base {
+            for slot in &mut self.key_notes {
+                if let Some(n) = slot.take() {
+                    input::key(n, 0);
+                }
+            }
+            self.base = base;
+        }
+    }
+    fn key(&mut self, code: u16, down: bool) {
+        if code == 53 && down {
+            self.help = false;
+            self.panic();
+            return;
+        }
+        if code == 44 && down {
+            self.help = !self.help;
+            return;
+        }
+        if self.help && down {
+            return;
+        }
+        if let Some(i) = CODES.iter().position(|&c| c == code) {
+            if down {
+                let n = self.base + i as u8;
+                if (LOW..=HIGH).contains(&n) {
+                    input::key(n, self.velocity);
+                    self.key_notes[i] = Some(n);
+                }
+            } else if let Some(n) = self.key_notes[i].take() {
+                input::key(n, 0);
+            }
+        } else if let Some(i) = PEDAL_CODES.iter().position(|&c| c == code) {
+            self.pedal_keys[i] = down;
+            self.pedal(i);
+        } else if down {
+            match code {
+                6 | 123 => self.octave(-1),
+                7 | 124 => self.octave(1),
+                125 => self.velocity = self.velocity.saturating_sub(5).max(1),
+                126 => self.velocity = (self.velocity + 5).min(127),
+                _ => {}
+            }
+        }
+    }
+    fn value(&self, i: usize) -> f64 {
+        match i {
+            0 => self.settings.felt as f64,
+            1 => self.settings.room as f64,
+            _ => (self.velocity - 1) as f64 / 126.,
+        }
+    }
+    fn down(&mut self, x: f64, y: f64) {
+        let l = self.layout;
+        if self.help {
+            self.help = false;
+            return;
+        }
+        if y < 65. {
+            if x > l.w - 65. {
+                self.help = true;
+            } else if x > l.w - 270. && x < l.w - 132. {
+                self.drag = Drag::Volume;
+                self.motion(x, y);
+            }
+            return;
+        }
+        if y >= l.keyboard() {
+            self.drag = Drag::Keys;
+            self.motion(x, y);
+            return;
+        }
+        if (y - l.strip()).abs() < 20. {
+            if (x - 55.).abs() < 20. {
+                self.octave(-1);
+            }
+            if (x - 144.).abs() < 20. {
+                self.octave(1);
+            }
+            for i in 0..3 {
+                let (left, w) = l.pedal(i);
+                if (left..left + w).contains(&x) {
+                    self.latches[i] = !self.latches[i];
+                    self.pedal(i);
+                }
+            }
+            if x >= l.w - 141. {
+                self.panic();
+            }
+            return;
+        }
+        if (l.lid()..l.lid() + 54.).contains(&y) && (50.0..275.0).contains(&x) {
+            self.settings.lid = ((x - 50.) / 75.).floor() as f32 * 0.5;
+            super::set(self.settings);
+        }
+        for i in 0..3 {
+            let (dx, dy) = l.dial(i);
+            if (x - dx).abs() < 42. && (y - dy).abs() < 42. {
+                self.drag = Drag::Dial(i, x - y, self.value(i));
+            }
+        }
+    }
+    fn motion(&mut self, x: f64, y: f64) {
+        match self.drag {
+            Drag::Keys => {
+                let hit = self.layout.hit(x, y);
+                if self.mouse != hit.map(|v| v.0) {
+                    if let Some(prev) = self.mouse.take() {
+                        input::mouse(prev, 0);
+                    }
+                    if let Some((n, depth)) = hit {
+                        input::mouse(n, (27. + depth * 100.) as u8);
+                        self.mouse = Some(n);
+                    }
+                }
+            }
+            Drag::Volume => {
+                self.settings.volume = ((x - self.layout.w + 262.) / 119.).clamp(0., 1.) as f32
+            }
+            Drag::Dial(i, start, value) => {
+                let v = (value + (x - y - start) / 155.).clamp(0., 1.) as f32;
+                match i {
+                    0 => self.settings.felt = v,
+                    1 => self.settings.room = v,
+                    _ => self.velocity = (1. + v * 126.).round() as u8,
+                }
+            }
+            Drag::None => return,
+        }
+        super::set(self.settings);
+    }
+
+    fn draw(&self, c: &Canvas) {
+        let l = self.layout;
+        let (w, h) = (l.w, l.h);
+        c.rect(0., 0., w, h, BG);
+        c.rect(0., 0., w, 65., BAR);
+        c.rect(0., 64., w, 1., EDGE);
+        for (i, b) in [19., 25., 22., 17., 12., 8.].into_iter().enumerate() {
+            let x = 32. + i as f64 * 4.;
+            c.line(&[(x, 45. - b), (x, 45.)], 2.2, GOLD);
+        }
+        c.text("openPS", (66., 40.), 21., Bold, Left, WHITE);
+        let mx = w - 464.;
+        let (status, color) = match self.devices {
+            None => ("MIDI unavailable".into(), 0xe89077),
+            Some(0) => ("No MIDI input".into(), 0x777e80),
+            Some(n) => (format!("MIDI  ·  {n} connected"), 0x8fd5a1),
+        };
+        c.circle(mx, 33., 3.3, color);
+        c.text(&status, (mx + 12., 38.), 14., Normal, Left, DIM);
+        c.rect(w - 322., 20., 1., 26., EDGE);
+        let v = w - 295.;
+        c.poly(
+            &[
+                (v, 30.),
+                (v + 4., 30.),
+                (v + 10., 25.),
+                (v + 10., 41.),
+                (v + 4., 36.),
+                (v, 36.),
+            ],
+            WHITE,
+        );
+        if self.settings.volume > 0. {
+            c.line(
+                &[(v + 14., 29.), (v + 16., 33.), (v + 14., 37.)],
+                1.6,
+                WHITE,
+            );
+        }
+        let thumb = w - 262. + 119. * self.settings.volume as f64;
+        c.round(w - 262., 31., 119., 4., 2., EDGE);
+        c.line(&[(w - 262., 33.), (thumb, 33.)], 3., GOLD);
+        c.circle(thumb, 33., 6., WHITE);
+        for i in 0..12 {
+            let color = if (i as f64) < self.meter * 12. {
+                if i > 9 { 0xf6ab64 } else { 0x8fd5a1 }
+            } else {
+                0x373b3a
+            };
+            c.rect(w - 122. + i as f64 * 3.6, 28., 2.25, 10., color);
+        }
+        c.circle(w - 40., 33., 11., DIM);
+        c.circle(w - 40., 33., 9.5, BAR);
+        c.text("?", (w - 40., 38.), 14., Bold, Center, WHITE);
+        let cy = l.cy();
+        super::grand::draw(
+            c,
+            (w / 2. + 56., cy),
+            ((w - 575.) / 535.).min((h - 325.) / 375.),
+            self.settings.lid,
+            &self.held,
+        );
+        c.text("Y A M A H A", (51., cy - 109.), 13., Bold, Left, GOLD);
+        c.text("CFX", (46., cy - 35.), 82., Normal, Left, WHITE);
+        c.text("Concert Grand", (49., cy + 1.), 24., Normal, Left, WHITE);
+        c.text("Lid position", (51., cy + 57.), 14., Normal, Left, DIM);
+        for (i, label) in ["Closed", "Half", "Open"].iter().enumerate() {
+            let x = 50. + i as f64 * 75.;
+            let y = l.lid();
+            let active = self.settings.lid == 0.5 * i as f32;
+            let ink = if active { GOLD } else { DIM };
+            c.round(x, y, 69., 54., 6., if active { 0x9a805b } else { EDGE });
+            c.round(
+                x + 1.,
+                y + 1.,
+                67.,
+                52.,
+                5.,
+                if active { 0x332f28 } else { 0x212425 },
+            );
+            c.line(&[(x + 23., y + 21.), (x + 46., y + 21.)], 1.6, ink);
+            c.line(
+                &[(x + 23., y + 17.5), (x + 46., y + 17.5 - i as f64 * 5.)],
+                1.6,
+                ink,
+            );
+            if i > 0 {
+                c.line(
+                    &[(x + 41., y + 20.), (x + 41., y + 18. - i as f64 * 4.)],
+                    1.1,
+                    ink,
+                );
+            }
+            c.text(label, (x + 34.5, y + 43.), 13., Normal, Center, ink);
+        }
+        for (i, title) in ["Hammer felt", "Room", "Key velocity"].iter().enumerate() {
+            let (x, y) = l.dial(i);
+            let val = self.value(i);
+            dial(c, x, y, val);
+            c.text(title, (x + 60., y - 3.), 17., Normal, Left, WHITE);
+            let info = match i {
+                0 if val > 0.495 && val < 0.505 => "Balanced".to_owned(),
+                0 if val < 0.5 => format!("{:.0}% softer", 100. - val * 200.),
+                0 => format!("{:.0}% harder", val * 200. - 100.),
+                1 => format!("{:.0}%", val * 100.),
+                _ => format!("{} / 127", self.velocity),
+            };
+            c.text(&info, (x + 60., y + 20.), 14., Normal, Left, GOLD);
+        }
+        let y = l.strip();
+        c.rect(0., y - 36., w, 36. + h - y, BAR);
+        c.rect(0., y - 36., w, 1., EDGE);
+        c.text("Octave", (175., y + 5.), 14., Normal, Left, DIM);
+        for (x, t) in [(55., "Z"), (144., "X")] {
+            c.round(x - 16., y - 15., 32., 30., 5., EDGE);
+            c.round(x - 15., y - 14., 30., 28., 4., 0x222526);
+            c.text(t, (x, y + 5.), 14., Normal, Center, WHITE);
+        }
+        c.text(
+            &format!("C{}", self.base / 12 - 1),
+            (99., y + 6.),
+            16.,
+            Bold,
+            Center,
+            WHITE,
+        );
+        for (i, &(_, label, shortcut)) in PEDALS.iter().enumerate() {
+            let (x, width) = l.pedal(i);
+            let on = self.pedals[i] > 0;
+            let color = if on { GOLD } else { DIM };
+            c.round(
+                x,
+                y - 16.,
+                width,
+                32.,
+                6.,
+                if on { 0x55462f } else { 0x232627 },
+            );
+            let key = if i == 2 { 49. } else { 23. };
+            c.round(
+                x + 6.,
+                y - 10.,
+                key,
+                20.,
+                4.,
+                if on { GOLD } else { 0x383b3c },
+            );
+            c.text(
+                shortcut,
+                (x + 6. + key * 0.5, y + 4.5),
+                12.,
+                Normal,
+                Center,
+                if on { BAR } else { WHITE },
+            );
+            c.text(label, (x + key + 15., y + 5.), 14., Normal, Left, color);
+        }
+        let x = w - 136.;
+        c.round(x, y - 15., 97., 30., 5., EDGE);
+        c.round(x + 1., y - 14., 95., 28., 4., BAR);
+        c.rect(x + 12., y - 4., 8., 8., DIM);
+        c.text("Panic", (x + 29., y + 5.), 13., Normal, Left, WHITE);
+        c.text("Esc", (x + 69., y + 4.), 11., Normal, Left, DIM);
+        self.draw_keys(c);
+        if self.help {
+            self.guide(c);
+        }
+    }
+
+    fn draw_keys(&self, c: &Canvas) {
+        let l = self.layout;
+        let y = l.keyboard();
+        c.rect(23., y - 4., l.w - 46., 5., 0x92392f);
+        for shade in [false, true] {
+            for (n, x, w, h) in l.keys().filter(|k| black(k.0) == shade) {
+                let pressed = self.held[(n - LOW) as usize];
+                let b = y + h;
+                if shade {
+                    c.round(x - 0.65, y, w + 1.3, h + 1.4, 2., 0x625e55);
+                    c.round(x, y, w, h, 2., if pressed { 0x845c32 } else { 0x060708 });
+                    c.round(
+                        x + 1.3,
+                        y,
+                        w - 2.6,
+                        h - 7.,
+                        1.5,
+                        if pressed { 0xd89f57 } else { 0x262729 },
+                    );
+                    c.line(
+                        &[(x + 1.7, y + 2.), (x + 1.7, b - 9.)],
+                        0.7,
+                        if pressed { GOLD } else { 0x59595b },
+                    );
+                    c.line(
+                        &[(x + 2., b - 6.), (x + w - 2., b - 6.)],
+                        1.,
+                        if pressed { GOLD } else { 0x555759 },
+                    );
+                } else {
+                    let key = if pressed { GOLD } else { 0xeceae3 };
+                    c.round(
+                        x + 0.55,
+                        y,
+                        w - 1.05,
+                        h,
+                        2.5,
+                        if pressed { 0xb88c54 } else { 0xaba99f },
+                    );
+                    c.round(
+                        x + 0.55,
+                        y,
+                        w - 1.05,
+                        h - if pressed { 1.5 } else { 5. },
+                        2.2,
+                        key,
+                    );
+                    for j in 0..14 {
+                        c.rect(
+                            x + 0.55,
+                            y + j as f64,
+                            w - 1.05,
+                            1.,
+                            mix(0xb3aa98, key, j as f64 / 14.),
+                        );
+                    }
+                    if n % 12 == 0 {
+                        c.text(
+                            &format!("C{}", n / 12 - 1),
+                            (x + w * 0.5, b - 12.),
+                            10.,
+                            Normal,
+                            Center,
+                            0x6b685f,
+                        );
+                    }
+                }
+                if let Some(&label) = LABELS.get(n.wrapping_sub(self.base) as usize) {
+                    let ink = if shade { 0xe2e1dc } else { 0x3c3d3c };
+                    c.text(
+                        label,
+                        (x + w * 0.5, b - if shade { 15. } else { 31. }),
+                        12.,
+                        Bold,
+                        Center,
+                        ink,
+                    );
+                }
+            }
+        }
+    }
+    fn guide(&self, c: &Canvas) {
+        let x = self.layout.w / 2. - 278.;
+        let y = self.layout.cy() - 167.;
+        c.round(x - 4., y - 3., 564., 347., 14., 0x0e0f10);
+        c.round(x, y, 556., 339., 12., 0x434647);
+        c.round(x + 1., y + 1., 554., 337., 11., 0x1e2021);
+        c.text("Playing openPS", (x + 28., y + 43.), 24., Bold, Left, WHITE);
+        c.text(
+            "Click to close",
+            (x + 528., y + 40.),
+            13.,
+            Normal,
+            Right,
+            DIM,
+        );
+        for (i, (label, detail)) in [
+            (
+                "A W S E D F …",
+                "Play the marked notes. Hold keys for chords.",
+            ),
+            ("Z / X", "Move down or up one octave."),
+            ("↑ / ↓", "Change computer keyboard velocity."),
+            ("Mouse", "Drag across keys. Lower strikes play louder."),
+            (
+                "C / V / Space",
+                "Hold soft, sostenuto or sustain. Click to latch.",
+            ),
+            ("Dials", "Drag up or right to increase a value."),
+            ("MIDI", "All inputs use their own note velocities."),
+            ("Esc", "Silence all strings, pedals and room reflections."),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let base = y + 83. + i as f64 * 32.;
+            c.text(label, (x + 30., base), 14., Bold, Left, GOLD);
+            c.text(detail, (x + 175., base), 14., Normal, Left, WHITE);
+        }
+    }
+}
+
+fn dial(c: &Canvas, x: f64, y: f64, val: f64) {
+    let point = |s: f64, r: f64| {
+        let a = PI * (0.75 + 1.5 * s);
+        (x + r * a.cos(), y + r * a.sin())
+    };
+    for i in 0..=30 {
+        let k = i as f64 / 30.;
+        c.line(
+            &[point(k, 36.), point(k, if i % 5 == 0 { 42. } else { 39. })],
+            1.2,
+            if k <= val { GOLD } else { 0x555857 },
+        );
+    }
+    c.circle(x, y + 2., 33., 0x0a0b0c);
+    c.circle(x, y, 33., 0x424546);
+    let arc: Vec<_> = (0..=65).map(|i| point(val * i as f64 / 65., 32.)).collect();
+    c.line(&arc, 2.5, GOLD);
+    c.circle(x, y, 30., 0x0d0f10);
+    c.circle(x, y - 0.8, 26., 0x696a69);
+    c.circle(x, y, 26., 0x282b2c);
+    c.circle(x, y, 24., 0x383a3a);
+    c.circle(x, y + 0.7, 23., 0x303233);
+    c.line(&[point(val, 13.), point(val, 24.)], 2.3, WHITE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn all_keys_have_distinct_click_targets_at_each_size() {
+        for (width, height) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)] {
+            let l = Layout::new(width, height);
+            for (n, x, w, h) in l.keys() {
+                let hit = l.hit(x + w / 2., l.keyboard() + h - 4.);
+                assert_eq!(hit.map(|a| a.0), Some(n));
+            }
+            assert!(l.hit(0., l.keyboard() + 5.).is_none());
+            assert!(l.hit(120., l.h).is_none());
+        }
+    }
+}
