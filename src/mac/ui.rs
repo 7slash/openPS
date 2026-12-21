@@ -965,6 +965,7 @@ mod tests {
     }
     #[test]
     fn position_buttons_keep_the_lid_setting_at_every_size() {
+        let _host = input::TEST_HOST.lock().unwrap();
         for (width, height) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)] {
             let mut ui = Ui::new(Recorder::new(None).0);
             ui.layout = Layout::new(width, height);

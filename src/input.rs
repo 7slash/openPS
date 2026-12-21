@@ -171,6 +171,11 @@ static HOLDS: Holds = Holds::new();
 static CURVE: AtomicI8 = AtomicI8::new(0);
 static LAST_STRIKE: AtomicU8 = AtomicU8::new(0);
 
+// Keep tests that exercise the process-wide input queue and live controls
+// from changing one another's notes. Never part of an application build.
+#[cfg(test)]
+pub(crate) static TEST_HOST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn set_curve(percent: i8) {
     CURVE.store(percent.clamp(-100, 100), Relaxed);
 }
@@ -338,6 +343,7 @@ mod tests {
 
     #[test]
     fn holds_survive_another_sources_release_and_reset() {
+        let _host = TEST_HOST.lock().unwrap();
         let mut p = Piano::new();
         key(60, 90);
         mouse(60, 100);

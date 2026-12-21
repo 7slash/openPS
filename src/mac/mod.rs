@@ -116,9 +116,63 @@ mod tests {
     }
 
     #[test]
+    fn recorded_midi_matches_the_same_performance_rendered_offline() {
+        let _host = input::TEST_HOST.lock().unwrap();
+        let dir = recording::test_folder("performance");
+        let (mut recorder, mut tap) = recording::Recorder::new(Some(dir.clone()));
+        let mut live = Piano::new();
+        let mut offline = Piano::new();
+        let settings = crate::standalone_settings();
+        set(settings);
+        input::set_curve(0);
+        offline.configure(settings);
+        recorder.toggle();
+        let mut expected = Vec::new();
+        let mut block = [[0.; 2]; 128];
+        // Isolated attack, pedal, key release, re-strike and pedal lift.
+        // Deliberately split each time interval across callback boundaries.
+        for (status, key, value, frames) in [
+            (0x90, 60, 82, 4931),
+            (0xb0, 64, 122, 1200),
+            (0x80, 60, 73, 2830),
+            (0x90, 60, 102, 4721),
+            (0x80, 60, 49, 886),
+            (0xb0, 64, 0, 6091),
+        ] {
+            input::midi(status, key, value);
+            match status {
+                0x90 => offline.note_on(key, value),
+                0x80 => offline.note_off_with_velocity(key, value),
+                _ => offline.pedal(key, value),
+            }
+            let start = expected.len();
+            expected.resize(start + frames, [0.; 2]);
+            offline.render(&mut expected[start..]);
+            for chunk in expected[start..].chunks(128) {
+                let out = &mut block[..chunk.len()];
+                render(&mut live, &mut tap, out);
+                assert_eq!(out, chunk);
+            }
+        }
+        recorder.finish();
+        let take = std::fs::read(recorder.location().unwrap()).unwrap();
+        assert_eq!(take.len(), 68 + expected.len() * 6);
+        assert!(expected.iter().flatten().any(|x| x.abs() > 0.01));
+        let (triples, remainder) = take[68..].as_chunks::<3>();
+        assert!(remainder.is_empty());
+        for (&[a, b, c], sample) in triples.iter().zip(expected.iter().flatten()) {
+            let pcm = i32::from_le_bytes([0, a, b, c]) >> 8;
+            assert!((pcm as f32 - sample * 8_388_608.).abs() <= 0.5);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     #[ignore = "uses the actual default output and CoreMIDI service, writing silence"]
     fn native_host_callbacks() {
         use std::sync::{Arc, atomic::AtomicUsize};
+        let _host = input::TEST_HOST.lock().unwrap();
+        PEAK.store(0, Relaxed);
         let mut midi = midi::start().unwrap();
         println!("MIDI input count: {}", midi.refresh());
         let calls = Arc::new(AtomicUsize::new(0));
