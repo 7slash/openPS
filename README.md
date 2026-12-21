@@ -44,7 +44,7 @@ Use the three buttons under **Lid position**. Switch while holding a chord to he
 
 | Position | What you hear |
 |---|---|
-| **Player** | From the bench, with nearby key and case sounds and the soundboard farther away. |
+| **Player** | At the bench, with the hammer rail screened by the case and sound arriving from the board, rim and lid. |
 | **Strings** (app default) | A wide pair above the strings, inside the lid. The direct sound arrives earlier and stays clear even with the lid closed. |
 | **Hall** | A pair about four metres away. A narrower image, a softer attack and stronger reflections when Room is enabled. |
 
@@ -87,7 +87,7 @@ cargo run --release --offline --example timing
 cargo clippy --offline --all-targets -- -D warnings
 ```
 
-The [diagnostic program](examples/diagnose.rs) measures the first 32 ms of the attack separately from the body of the note, compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. It runs offline with no audio device or reference files. See the [attack measurements](docs/model.md#pressure-across-the-ribs-and-the-first-32-ms) and [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
+The [diagnostic program](examples/diagnose.rs) measures the first 32 ms of the attack separately from the body of the note, compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. The [action balance check](docs/model.md#action-balance-at-the-player) tracks the low thump beneath a treble note at all three positions with Room at 38%. The program runs offline with no audio device or reference files. See the [attack measurements](docs/model.md#pressure-across-the-ribs-and-the-first-32-ms) and [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
 
 The [timing example](examples/timing.rs) measures how long the engine takes to render 128-frame blocks after a simultaneous strike of 8, 20, 40 or 88 keys with full sustain. It reports the slowest block and how many took longer than 2.67 ms. It runs without audio hardware. Compare release builds with similar background load.
 
