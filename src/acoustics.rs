@@ -75,7 +75,7 @@ const CASE_MODES: usize = 32;
 pub(super) struct Radiation {
     panel: [f32; 2],
     regions: Field,
-    case: [f32; 2],
+    pub(super) case: [f32; 2],
     frame: [f32; 2],
 }
 

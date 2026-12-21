@@ -1,7 +1,9 @@
 //! Modal solution of a stiff string. SI units throughout, except that the
 //! felt law is expressed in millimetres to keep its coefficients readable.
 mod damper;
+mod key;
 use self::damper::Damper;
+use self::key::Key;
 use super::DT;
 use std::f32::consts::{PI, TAU};
 
@@ -976,6 +978,7 @@ pub(super) struct Loads {
     pub lateral: f32,
     pub tension: f32,
     pub action: f32,
+    pub key: f32,
 }
 
 pub(super) struct Course {
@@ -989,6 +992,7 @@ pub(super) struct Course {
     wires: Vec<Wire>,
     scale: Scale,
     action: Action,
+    key: Key,
     pub held: bool,
     pub captured: bool,
     pub bridge: crate::acoustics::Contact,
@@ -1102,6 +1106,7 @@ impl Course {
             wires,
             scale,
             action: Action::default(),
+            key: Key::new(note),
             held: false,
             captured: false,
             // Approximate the fall in bridge mobility towards the stiff,
@@ -1131,6 +1136,7 @@ impl Course {
         let treble = 0.24 + 3.6 * u.powf(1.62) + 2.94 * u.powf(5.8);
         let speed = bass + self.scale.upper_weight * (treble - bass);
         self.action.launch(speed, soft);
+        self.key.accelerate(self.action.key_speed);
         self.damper.raise();
     }
 
@@ -1165,6 +1171,7 @@ impl Course {
         self.held = false;
         self.captured = false;
         self.action = Action::default();
+        self.key.clear();
         self.full = false;
         self.damper.settle(0.);
         self.quiet_steps = 0;
@@ -1328,9 +1335,9 @@ impl Course {
         a.finger_speed -= transfer;
         a.finger_load += transfer - 0.018 * a.finger_load;
         a.stop += 0.018 * a.finger_load;
-        let transfer = a.stop_rate * a.stop;
-        a.stop -= transfer;
-        a.impact += transfer - a.stop_rate * a.impact;
+        let stop = a.stop_rate * a.stop;
+        a.stop -= stop;
+        a.impact += stop - a.stop_rate * a.impact;
         if self.full && (!a.active || a.travel > 0.) {
             // Recover even when the hammer is out of reach of the wire.
             a.pad_load *= 0.91;
@@ -1354,6 +1361,7 @@ impl Course {
         let transfer = 0.036 * a.catch_speed;
         a.catch_speed -= transfer;
         a.catch_load += transfer - 0.036 * a.catch_load;
+        let key = self.key.step(stop, transfer, a.checked);
         let ends = [bridge, frame, side];
         let mut loads = Loads::default();
         let mut collect = |[end, front, axial, cross]: [f32; 4]| {
@@ -1387,6 +1395,7 @@ impl Course {
         self.pin_velocity += loads.bridge * self.pin_mobility;
         self.capo_force += loads.bearing;
         loads.duplex = cap;
+        loads.key = key;
         loads.bridge += tail;
         loads.bearing += cap;
         loads.action = 2.18 * a.impact * (a.stop_rate / 0.053)

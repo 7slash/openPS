@@ -196,6 +196,7 @@ impl Piano {
             let mut bearing = [0.; 2];
             let mut duplex = [0.; 2];
             let mut action = [0.; 8];
+            let mut keys = [0.; 2];
             let (lift, loads) = self.trapwork.step(self.pedals);
             // Project the lyre and rods onto the same rail as the action.
             for (index, load) in [47, 43, 39].into_iter().zip(loads) {
@@ -225,6 +226,8 @@ impl Piano {
                 duplex[1] += d * load.duplex;
                 bearing[0] += c * load.bearing;
                 bearing[1] += d * load.bearing;
+                keys[0] += c * load.key;
+                keys[1] += d * load.key;
                 tension[0] += a * load.tension;
                 tension[1] += b * load.tension;
                 if load.action.abs() > 1e-7 {
@@ -233,9 +236,12 @@ impl Piano {
                 }
             }
             self.air.couple(&self.board.velocity, &mut force, s.lid);
-            let pressure = self
+            let mut pressure = self
                 .board
                 .respond(force, action, bearing, tension, lateral, duplex);
+            for (radiated, key) in pressure.case.iter_mut().zip(keys) {
+                *radiated += key;
+            }
             let stereo = self.air.radiate(pressure, s.lid, s.room);
             // Check before the volume control so muting cannot kill a tail.
             let amplitude = stereo[0].abs().max(stereo[1].abs());
