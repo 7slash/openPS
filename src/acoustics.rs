@@ -387,7 +387,7 @@ impl Board {
         // Blend the delayed whole-board pressure with local radiation.
         // The scale converts pascals to the relative pickup units here.
         for (out, pressure) in radiation.iter_mut().zip(self.surface.radiate(&self.modes)) {
-            *out += 30. * pressure;
+            *out = 1.15 * (*out + 30. * pressure);
         }
         let mut case = self.keybed.radiate();
         let mut frame = [0.; 2];
@@ -401,10 +401,12 @@ impl Board {
             let (motion, sound) = bay.resolve(force[i]);
             // All residues in the driving-point response are positive.
             // A rib resonance changes the load on the wire as well as
-            // the sound projected towards the microphones.
-            self.velocity[i] = 0.62 * response[i]
+            // the sound projected towards the microphones. Transfer a
+            // larger share of the load through the common plate, where
+            // it can reach other courses, and less into a local loss.
+            self.velocity[i] = 1.33 * response[i]
                 + 0.000_026 * crown
-                + 0.000_059 * force[i]
+                + 0.000_046 * force[i]
                 + 0.000_090 * low
                 + 0.000_048 * body
                 + 0.000_040 * mid
@@ -427,7 +429,7 @@ impl Board {
                 + 1.07 * high
                 + open * (0.60 * mid + 0.79 * high - 0.27 * body)
                 + rib
-                + 2410. * response[i];
+                + 3495. * response[i];
             // Effective radiating aperture as seen from inside. The
             // bass bridge is set back under the crossing strings and
             // iron plate. The short treble end faces the open side.
@@ -442,7 +444,7 @@ impl Board {
             // radiation pattern from normal motion. Give the two sides
             // opposite polarity with some overlap across the panel.
             let [bass, center, top] = self.shear.each_mut().map(|b| b.step(ch, lateral[ch]));
-            self.side[ch] = 0.000_018 * bass + 0.000_019 * center + 0.000_022 * top;
+            self.side[ch] = 0.000_028 * bass + 0.000_030 * center + 0.000_035 * top;
             let direct = 1.728 * (0.68 * bass + 0.84 * center + 0.94 * top);
             radiation[ch] += direct * if ch == 0 { 0.68 } else { -0.58 };
             radiation[1 - ch] += direct * 0.5;
@@ -450,10 +452,10 @@ impl Board {
             // Approximate the resulting radiation separately so it
             // cannot feed back as vertical motion at the string ends.
             let [twist, rib, cap] = self.rocking.each_mut().map(|b| b.step(ch, tension[ch]));
-            radiation[ch] += 0.12 * twist + 0.39 * rib + 0.38 * cap;
+            radiation[ch] += 0.168 * twist + 0.546 * rib + 0.692 * cap;
             // Frame motion excites the front duplex and the speaking wire.
             let [crossbar, capo] = self.frame.each_mut().map(|b| b.step(ch, bearing[ch]));
-            self.front[ch] = 0.000027 * crossbar + 0.000018 * capo;
+            self.front[ch] = 0.000_037 * crossbar + 0.000_025 * capo;
             // The short spans also radiate near the capo. Use their
             // reaction as a separate acoustic source. Its gain affects
             // neither bearing mobility nor the speaking string.
@@ -804,8 +806,8 @@ impl Ribs {
             Span {
                 travel: Delay::new(samples),
                 bending: PanelPath::new(0.55 + 130. * t),
-                loss: (-24. * t).exp(),
-                pole: (-TAU * 3020. * DT * (0.005 / t).sqrt()).exp(),
+                loss: (-23. * t).exp(),
+                pole: (-TAU * 4450. * DT * (0.005 / t).sqrt()).exp(),
                 state: 0.,
                 slow: 0.,
             }
@@ -819,7 +821,7 @@ impl Ribs {
             path.slow = 0.;
         }
     }
-    fn step(&mut self, x: [f32; 2]) -> [f32; 2] {
+    fn step(&mut self, source: &Radiation) -> [f32; 2] {
         let mut waves = [0.; 8];
         for (span, w) in self.0.iter_mut().zip(&mut waves) {
             let arrival = span.bending.step(span.travel.data[span.travel.cursor]);
@@ -837,8 +839,14 @@ impl Ribs {
         for (i, span) in self.0.iter_mut().enumerate() {
             let edge = if i & 4 == 0 { 1. } else { -1. };
             let direction = if i & 2 == 0 { 1. } else { -1. };
+            // Each rib sees its own bridge patch as well as the broad
+            // panel motion. An impact on the case also reaches the panel
+            // at its edge. Only the returning waves circulate again.
+            let ch = i % 2;
+            let patch = 0.45 * source.regions[i];
+            let common = 0.395 * source.panel[ch] + 0.475 * source.case[ch];
             span.travel
-                .push(edge * (waves[(i + 3) % 8] - mean2) + direction * 0.5 * x[i % 2]);
+                .push(edge * (waves[(i + 3) % 8] - mean2 + patch) + direction * common);
             result[i % 2] += edge * waves[i];
         }
         result
@@ -1231,9 +1239,9 @@ impl Air {
         }
         let [player, strings, hall] = self.mix;
         let (inside, plane) = self.interior.step(source.regions, lid);
-        let scattered = self.ribs.step(source.panel);
+        let scattered = self.ribs.step(&source);
         for (ch, direct) in source.panel.into_iter().enumerate() {
-            let x = 0.76 * direct + 0.26 * scattered[ch];
+            let x = 0.725 * direct + 0.25 * scattered[ch];
             // Bearing motion reaches the rim early. The closed lid
             // screens the iron frame, while the keybed faces the player.
             self.action[ch].push(source.case[ch] + (0.24 + 0.76 * lid) * source.frame[ch]);
@@ -1256,7 +1264,7 @@ impl Air {
             // the bridge. Local air rays and rim returns already carry
             // their own propagation delays. Keep those paths separate.
             let broad = self.close_panel[ch].step(0.83 * plane[ch] + 0.28 * pressure);
-            self.local[ch].push(broad + 0.15 * scattered[ch]);
+            self.local[ch].push(broad + 0.24 * scattered[ch]);
             // The finite emitting area softens the upper spectrum at a
             // distance. Keep its half-power point around 4 kHz so the
             // lid, hammer contact and string losses still set the attack.
@@ -1470,7 +1478,12 @@ mod tests {
         let mut bins = [0.; 10];
         for i in 0..RATE {
             let impulse = if i == 0 { 1. } else { 0. };
-            let [l, r] = ribs.step([impulse, 0.]);
+            let [l, r] = ribs.step(&Radiation {
+                panel: [impulse, 0.],
+                regions: [0.; 8],
+                case: [0.; 2],
+                frame: [0.; 2],
+            });
             if i < 90 {
                 assert_eq!([l, r], [0., 0.]);
             }
@@ -1479,6 +1492,40 @@ mod tests {
         assert!(bins[0] > 0.01 && bins[1] > 0.);
         // The final 100 ms should be at least 90 dB below the first.
         assert!(bins[9] < bins[0] * 1e-9, "{bins:?}");
+    }
+
+    #[test]
+    fn a_single_bridge_patch_and_the_case_have_distinct_returns() {
+        let mut ribs = Ribs::new();
+        let mut wave = Radiation {
+            panel: [0.; 2],
+            regions: [0.; 8],
+            case: [0.; 2],
+            frame: [0.; 2],
+        };
+        // With no common wave, the patch return uses only its own span
+        // until the first wave reaches the scattering junction.
+        for index in [0, 3, 7] {
+            let samples = ribs.0[index].travel.data.len();
+            wave.regions[index] = 1.;
+            assert_eq!(ribs.step(&wave), [0.; 2]);
+            wave.regions[index] = 0.;
+            for _ in 1..samples {
+                assert_eq!(ribs.step(&wave), [0.; 2]);
+            }
+            let y = ribs.step(&wave);
+            assert_ne!(y[index % 2], 0.);
+            assert_eq!(y[1 - index % 2], 0.);
+            ribs.clear();
+        }
+        wave.case[0] = 1.;
+        ribs.step(&wave);
+        wave.case[0] = 0.;
+        assert!((0..400).any(|_| ribs.step(&wave)[0].abs() > 1e-5));
+        ribs.clear();
+        for _ in 0..500 {
+            assert_eq!(ribs.step(&wave), [0.; 2]);
+        }
     }
 
     #[test]
