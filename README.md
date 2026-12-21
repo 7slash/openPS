@@ -87,7 +87,7 @@ cargo run --release --offline --example timing
 cargo clippy --offline --all-targets -- -D warnings
 ```
 
-The [diagnostic program](examples/diagnose.rs) compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. It runs offline with no audio device or reference files. See the [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
+The [diagnostic program](examples/diagnose.rs) measures the first 32 ms of the attack separately from the body of the note, compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. It runs offline with no audio device or reference files. See the [attack measurements](docs/model.md#pressure-across-the-ribs-and-the-first-32-ms) and [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
 
 The [timing example](examples/timing.rs) measures how long the engine takes to render 128-frame blocks after a simultaneous strike of 8, 20, 40 or 88 keys with full sustain. It reports the slowest block and how many took longer than 2.67 ms. It runs without audio hardware. Compare release builds with similar background load.
 
@@ -99,7 +99,9 @@ Both scores accept an optional Room percentage followed by an optional Lid perce
 
 The render command writes a 15-second, 48 kHz stereo PCM performance to the specified file, replacing it if it already exists. The offline path uses the portable engine. The preview command renders the window offscreen to openps-preview.png on macOS. Set OPENPS_PREVIEW to choose another path.
 
-An additional opt-in test opens CoreMIDI and runs the actual audio callback. It injects a note into the input queue and replaces the output with silence before returning each buffer.
+On macOS, the regular suite plays a repeated note with pedal through both the MIDI queue and the offline engine. It checks the two stereo signals sample by sample, then checks the saved 24-bit take against the same signal. This runs without audio hardware.
+
+An additional opt-in test opens CoreMIDI and runs the actual audio callback. It injects a note into the input queue, captures a take in a temporary directory and replaces the output with silence before returning each buffer.
 
 ```sh
 cargo test --offline --bin openps native_host_callbacks -- --ignored --nocapture

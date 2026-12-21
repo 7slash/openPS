@@ -77,3 +77,21 @@ In Strings, mean energy above 1.6 times nominal pitch at one second increased fr
 ### Real-time cost
 
 The [release timing test](../examples/timing.rs) uses 128 frames at 48 kHz, a 2.67 ms budget, sustain down and Room off. Across three one-second runs, no blocks ran late at eight or twenty notes. One block out of 1,125 ran late at forty simultaneous notes. With all 88 notes struck together, three blocks out of 375 ran late in each run. The longest took 4.38 ms. The silent macOS host check passed with no MIDI hardware connected. These tests leave live playing on a physical controller unverified.
+
+## Playing and recording the attack
+
+The comparison here starts at `1f4a03e` and ends at `e15f97f`. The first test uses the app defaults with a linear controller curve. Repeat middle C at velocities 53, 82 and 105 with the pedal up. Follow with a run to C5, a bass octave and finally a chord with sustain. Try both lid positions. [Record a take](../README.md#record-a-take) for comparison using the same piano output you hear while playing.
+
+The earlier model sent the rapid part of the string reaction almost directly into the hammer rail. The revised joint transmits it through two yielding stages. The surface fibres take load progressively, and the pressure from a bridge patch spreads across the panel between ribs. Each strip and the rest of the panel use the same time origin. Below the midpoint of the felt control, a thicker yielding layer helps avoid a sharp pulse when the hammer reaches its dense backing. On the short treble strings the thinner, firmer crowns preserve more of the fundamental in quiet playing.
+
+### What changed in the signal
+
+Across 31 notes from C3 through F♯5 at velocity 82, the [median energy fraction from 3.5 to 8 kHz](model.md#pressure-across-the-ribs-and-the-first-32-ms) fell by 7.7 dB during the first 32 ms. Median level from 80 to 180 ms fell by 0.4 dB. In the five-second hold test, zero of 37 notes recovered by 6 dB or more after a dip. Median recovery was 0.5 dB. The high register still varies with touch. On the softest felt setting at velocity 22 there was a 7.4 dB spread within a six-key run in the treble.
+
+The new host test feeds a note, pedal, release and re-strike through the MIDI queue and compares each sample with the same events rendered directly. Both match with a linear controller curve and identical event times. Real controllers, the physical action, monitoring latency and differences in speaker response can still change the impression at the keyboard. There was no physical MIDI device connected for this pass.
+
+### Recording and timing
+
+On the development Mac, the app recorded two injected MIDI performances through Core Audio with 512-frame buffers, silencing the output after capture. The exposed notes and phrase used 1,532 callbacks. A second run of overlapping chords and pedal changes used 1,235. All completed within their render budgets. The slowest render plus capture took 7.96 ms of 10.67 ms. The writer runs separately.
+
+The independent [128-frame timing test](../examples/timing.rs) used three runs with 1,125 blocks per chord size. Eight and forty simultaneous notes had no overruns. Twenty notes had four late blocks in one run. All 88 notes struck at once had ten late blocks across the three runs. These short measurements are sensitive to system load. They cannot guarantee glitch-free audio on other devices or at smaller buffer sizes.
