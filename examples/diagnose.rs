@@ -237,6 +237,58 @@ fn aftersound() {
     );
 }
 
+// Track tonal colour separately from overall decay. A well-sustained
+// fundamental can mask an unrealistically short life for the overtones.
+// Compare equal 120 ms windows, keeping the same support and pedal state.
+fn colour() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        ..Settings::default()
+    });
+    let mut signal = vec![[0.; 2]; RATE * 112 / 100];
+    let mut bins = vec![(0., 0.); N];
+    println!("Strings, velocity 85, held notes. Mean dB above 1.6 × pitch relative to total");
+    for low in [36, 48, 60, 72, 84, 96] {
+        let mut means = [0.; 3];
+        let mut worst = (0., low);
+        for note in low..low + 12 {
+            piano.silence();
+            piano.note_on(note, 85);
+            piano.render(&mut signal);
+            let pitch = 440. * ((f64::from(note) - 69.) / 12.).exp2();
+            for (ms, mean) in [10, 400, 1000].into_iter().zip(&mut means) {
+                let window = &signal[RATE * ms / 1000..RATE * (ms + 120) / 1000];
+                let mut upper = 0.;
+                let mut total = 0.;
+                measure(window, &mut bins, |hz, e| {
+                    total += e;
+                    if hz > 1.6 * pitch {
+                        upper += e;
+                    }
+                });
+                *mean += db(upper / total) / 12.;
+            }
+            // A mono speaker sums the two pickups before measuring power.
+            let mono = signal
+                .iter()
+                .map(|[l, r]| f64::from(l + r).powi(2))
+                .sum::<f64>();
+            let loss = db(mono / (2. * energy(&signal)));
+            if loss < worst.0 {
+                worst = (loss, note);
+            }
+        }
+        let [attack, mid, late] = means;
+        println!(
+            "  MIDI {low}–{}   10 ms {attack:5.1}   400 ms {mid:5.1}   1 s {late:5.1}   worst mono loss {:.1} dB at {}",
+            low + 11,
+            worst.0,
+            worst.1
+        );
+    }
+}
+
 fn sweep(position: Position) {
     let mut piano = Piano::new();
     let mut dry = vec![[0.; 2]; RATE / 3];
@@ -284,6 +336,7 @@ fn sweep(position: Position) {
 fn main() {
     touch();
     aftersound();
+    colour();
     bass();
     treble();
     repeats();
