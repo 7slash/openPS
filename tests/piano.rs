@@ -266,6 +266,41 @@ fn band(window: &[[f32; 2]], center: f32) -> f32 {
 }
 
 #[test]
+fn softening_the_hammer_does_not_add_an_extra_bright_attack() {
+    let mut piano = Piano::new();
+    let frames = RATE * 32 / 1000;
+    for velocity in [82, 112] {
+        let mut changes = Vec::new();
+        for note in (48..=78).step_by(2) {
+            let [soft, normal] = [0., 0.5].map(|felt| {
+                piano.silence();
+                piano.configure(Settings {
+                    position: Position::Strings,
+                    felt,
+                    room: 0.,
+                    ..Default::default()
+                });
+                piano.note_on(note, velocity);
+                let x = play(&mut piano, frames);
+                // Each call covers nine adjacent bins. Together they
+                // span 3.5–8 kHz at the 32 ms window's resolution.
+                let upper: f32 = (115..259)
+                    .step_by(9)
+                    .map(|i| band(&x, i as f32 * RATE as f32 / frames as f32))
+                    .sum();
+                upper / power(&x)
+            });
+            changes.push(soft / normal);
+        }
+        changes.sort_by(f32::total_cmp);
+        // Allow individual partials to move with the contact time.
+        // The typical attack should lose at least 3 dB of upper energy.
+        assert!(changes[changes.len() / 2] < 0.5, "v{velocity} {changes:?}");
+        assert!(changes[changes.len() - 2] < 2., "v{velocity} {changes:?}");
+    }
+}
+
+#[test]
 fn held_treble_keeps_colour_as_the_fundamental_decays() {
     let mut piano = Piano::new();
     piano.configure(Settings {

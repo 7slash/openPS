@@ -1370,16 +1370,22 @@ impl Course {
         }
         let count = self.scale.count;
         let share = (felt / count as f32) * if a.shifted { 0.69 } else { 1. };
+        // Voicing below the midpoint loosens the outer wool. Give it
+        // more travel before the dense backing takes the load. With
+        // fixed depth the softest heads bottomed out on ordinary hits.
+        let hardness = felt.sqrt();
+        let loft = (1. - hardness).max(0.);
         let face = Felt {
-            fibre: self.scale.fibre_stiffness * (0.25 + 0.75 * felt.sqrt()) / count as f32
+            fibre: self.scale.fibre_stiffness * (0.25 + 0.75 * hardness - 0.60 * loft)
+                / count as f32
                 * if a.shifted { 0.70 } else { 1. },
             nap: 0.055 * (self.scale.hammer_g / 9.).powi(2),
-            surface: self.scale.surface * (0.76 + 0.24 * felt.sqrt()) / count as f32,
+            surface: self.scale.surface * (0.76 + 0.24 * hardness - 0.25 * loft) / count as f32,
             quadratic: self.scale.quadratic * share,
             cubic: self.scale.cubic * share,
             quartic: self.scale.quartic * share,
             inner: self.scale.inner_stiffness * share,
-            depth: self.scale.felt_depth,
+            depth: self.scale.felt_depth * (1. + 1.45 * loft),
         };
         let mut contacts = [Contact::default(); 3];
         let struck = count - usize::from(a.shifted && count > 1);
@@ -1410,7 +1416,8 @@ impl Course {
             a.fibre[i] += fibre_rate() * (fibre_contact(c.compression).0 - a.fibre[i]);
             a.stress[i] += self.scale.relaxation * (elastic - a.stress[i]);
             a.backing[i] += BACKING_RATE * (elastic - a.backing[i]);
-            a.contact_area[i] = (c.compression / (face.depth * 1.5)).min(1.);
+            // The head curvature still sets the width at a given compression.
+            a.contact_area[i] = (c.compression / (self.scale.felt_depth * 1.5)).min(1.);
             impulses[i] = DT * c.force;
             work += impulses[i] * c.speed;
             kinetic += 0.5 * c.inv_mass * impulses[i].powi(2);
