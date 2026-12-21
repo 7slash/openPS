@@ -1,5 +1,7 @@
 //! Original performances for comparing successive model changes offline.
-use openps::{Piano, RATE};
+mod concert;
+
+use openps::{Piano, Position, RATE, Settings};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -96,7 +98,8 @@ pub fn demo(path: &Path) -> io::Result<()> {
 #[derive(Clone, Copy)]
 enum Event {
     Key(u8, u8),
-    Sustain(u8),
+    Release(u8, u8),
+    Pedal(u8, u8),
 }
 
 // A fixed score in milliseconds. Include unpedalled repeats, a run over
@@ -105,7 +108,7 @@ fn score() -> Vec<(usize, Event)> {
     let mut events = Vec::new();
     let mut note = |ms, key, velocity, length: usize| {
         events.push((ms, Event::Key(key, velocity)));
-        events.push((ms + length, Event::Key(key, 0)));
+        events.push((ms + length, Event::Release(key, 64)));
     };
     let opening = [
         (77, 45),
@@ -182,27 +185,52 @@ fn score() -> Vec<(usize, Event)> {
         (11310, 13000),
         (15210, 18100),
     ] {
-        events.push((down, Event::Sustain(127)));
-        events.push((up, Event::Sustain(0)));
+        events.push((down, Event::Pedal(64, 127)));
+        events.push((up, Event::Pedal(64, 0)));
     }
     events.sort_by_key(|e| e.0);
     events
 }
 
 pub fn study(path: &Path, room: u8) -> io::Result<()> {
+    perform(path, score(), 19, crate::standalone_settings(), room)
+}
+
+pub fn concert(path: &Path, room: u8) -> io::Result<()> {
+    perform(
+        path,
+        concert::score(),
+        concert::SECONDS,
+        Settings {
+            position: Position::Player,
+            volume: 0.92,
+            ..crate::standalone_settings()
+        },
+        room,
+    )
+}
+
+fn perform(
+    path: &Path,
+    events: Vec<(usize, Event)>,
+    seconds: usize,
+    settings: Settings,
+    room: u8,
+) -> io::Result<()> {
     let mut piano = Piano::new();
-    piano.configure(openps::Settings {
+    piano.configure(Settings {
         room: f32::from(room) / 100.,
-        ..crate::standalone_settings()
+        ..settings
     });
-    let mut frames = vec![[0.; 2]; 19 * RATE];
+    let mut frames = vec![[0.; 2]; seconds * RATE];
     let mut cursor = 0;
-    for (ms, event) in score() {
+    for (ms, event) in events {
         let end = ms * RATE / 1000;
         piano.render(&mut frames[cursor..end]);
         match event {
             Event::Key(key, velocity) => piano.note_on(key, velocity),
-            Event::Sustain(value) => piano.pedal(64, value),
+            Event::Release(key, speed) => piano.note_off_with_velocity(key, speed),
+            Event::Pedal(cc, value) => piano.pedal(cc, value),
         }
         cursor = end;
     }
@@ -216,29 +244,41 @@ pub fn study(path: &Path, room: u8) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn study_releases_every_key_and_leaves_time_for_the_tail() {
+    fn check_performance(events: Vec<(usize, Event)>, last_ms: usize) {
         let mut held = [false; 128];
-        let mut pedal = 0;
+        let mut pedals = [0; 128];
         let mut previous = 0;
-        for (time, event) in score() {
-            assert!(time >= previous && time <= 18100);
+        for (time, event) in events {
+            assert!(time >= previous && time <= last_ms);
             previous = time;
             match event {
-                Event::Key(key, v) => {
+                Event::Key(key, v) | Event::Release(key, v) => {
                     assert!((openps::LOW..=openps::HIGH).contains(&key));
-                    assert!(v <= 127);
+                    assert!((1..=127).contains(&v));
                     let down = &mut held[key as usize];
-                    assert_ne!(*down, v > 0);
-                    *down = v > 0;
+                    let press = matches!(event, Event::Key(..));
+                    assert_ne!(*down, press, "MIDI {key} at {time} ms");
+                    *down = press;
                 }
-                Event::Sustain(value) => {
-                    assert_ne!(pedal, value);
-                    pedal = value;
+                Event::Pedal(cc, value) => {
+                    assert!(matches!(cc, 64 | 66 | 67) && value <= 127);
+                    let current = &mut pedals[cc as usize];
+                    assert_ne!(*current, value, "pedal {cc} at {time} ms");
+                    *current = value;
                 }
             }
         }
         assert!(!held.into_iter().any(|down| down));
-        assert_eq!(pedal, 0);
+        assert_eq!(pedals, [0; 128]);
+    }
+
+    #[test]
+    fn study_releases_every_key_and_leaves_time_for_the_tail() {
+        check_performance(score(), 18100);
+    }
+
+    #[test]
+    fn concert_releases_each_key_and_pedal_before_the_tail() {
+        check_performance(concert::score(), concert::SECONDS * 1000 - 900);
     }
 }
