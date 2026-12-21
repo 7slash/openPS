@@ -3,6 +3,7 @@ mod audio;
 mod canvas;
 mod grand;
 mod midi;
+mod recording;
 mod ui;
 mod window;
 
@@ -47,10 +48,11 @@ fn set(s: Settings) {
     CONTROLS.store(pack(s), Relaxed);
 }
 
-fn render(piano: &mut Piano, buffer: &mut [[f32; 2]]) {
+fn render(piano: &mut Piano, tap: &mut recording::Tap, buffer: &mut [[f32; 2]]) {
     piano.configure(unpack(CONTROLS.load(Relaxed)));
     let (now, frames_per_tick) = audio::host_clock();
     input::render(piano, buffer, now, frames_per_tick);
+    tap.capture(buffer);
     let peak = buffer
         .iter()
         .fold(0_f32, |a, [l, r]| a.max(l.abs()).max(r.abs()));
@@ -58,14 +60,16 @@ fn render(piano: &mut Piano, buffer: &mut [[f32; 2]]) {
 }
 
 pub fn run(preview: bool) -> Result<(), String> {
-    let mut ui = ui::Ui::new();
+    let folder = std::env::home_dir().map(|home| home.join("Music/openPS"));
+    let (recorder, mut tap) = recording::Recorder::new(folder);
+    let mut ui = ui::Ui::new(recorder);
     set(ui.settings);
     if preview {
         return window::run(move |e| ui.handle(e), true);
     }
     ui.load_curve();
     let mut piano = Piano::new();
-    let _audio = audio::start(move |out| render(&mut piano, out))?;
+    let _audio = audio::start(move |out| render(&mut piano, &mut tap, out))?;
     let mut midi = midi::start().map_err(|e| eprintln!("{e}")).ok();
     ui.devices = midi.as_mut().map(midi::Midi::refresh);
     let mut ticks = 0;
@@ -120,9 +124,12 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let count = calls.clone();
         let mut piano = Piano::new();
-        set(Settings::default());
+        set(crate::standalone_settings());
+        let dir = recording::test_folder("native");
+        let (mut recorder, mut tap) = recording::Recorder::new(Some(dir.clone()));
+        recorder.toggle();
         let audio = audio::start(move |out| {
-            render(&mut piano, out);
+            render(&mut piano, &mut tap, out);
             out.fill([0.; 2]);
             count.fetch_add(out.len(), Relaxed);
         })
@@ -135,8 +142,16 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         drop(audio);
+        recorder.finish();
         assert!(calls.load(Relaxed) > 8000);
         assert!(f32::from_bits(PEAK.load(Relaxed)) > 0.01);
-        println!("Rendered {} frames silently", calls.load(Relaxed));
+        let take = std::fs::read(recorder.location().unwrap()).unwrap();
+        assert_eq!(take.len(), 68 + calls.load(Relaxed) * 6);
+        assert!(take[68..].iter().any(|&byte| byte != 0));
+        std::fs::remove_dir_all(dir).unwrap();
+        println!(
+            "Rendered and recorded {} frames silently",
+            calls.load(Relaxed)
+        );
     }
 }

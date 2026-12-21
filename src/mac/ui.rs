@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use super::canvas::{Align::*, Canvas, Font::*, mix};
+use super::recording::{Recorder, Status};
 use super::window::{self, Event};
 use crate::input;
 use openps::{HIGH, LOW, Position, Settings};
@@ -12,6 +13,8 @@ const GOLD: u32 = 0xebc58b;
 const WHITE: u32 = 0xebeae5;
 const DIM: u32 = 0xa6a9a9;
 const EDGE: u32 = 0x383b3c;
+const RED: u32 = 0xf08075;
+const RECORD_KEY: u16 = 15; // kVK_ANSI_R
 const POSITIONS: [(Position, &str); 3] = [
     (Position::Player, "Player"),
     (Position::Strings, "Strings"),
@@ -69,8 +72,11 @@ impl Layout {
         self.cy() + 120.
     }
     fn pedal(self, i: usize) -> (f64, f64) {
-        let x = self.w * 0.5;
+        let x = self.w * 0.5 - 67.;
         [(x - 190., 95.), (x - 86., 132.), (x + 55., 135.)][i]
+    }
+    fn record(self) -> f64 {
+        self.w - 359.
     }
     fn keys(self) -> impl Iterator<Item = (u8, f64, f64, f64)> {
         let step = (self.w - 48.) / 52.;
@@ -137,11 +143,13 @@ pub struct Ui {
     pedals: [u8; 3],
     meter: f64,
     help: bool,
+    recorder: Recorder,
 }
 
 impl Ui {
-    pub fn new() -> Self {
+    pub fn new(recorder: Recorder) -> Self {
         Self {
+            recorder,
             devices: Some(0),
             settings: crate::standalone_settings(),
             layout: Layout::new(1140., 690.),
@@ -187,7 +195,8 @@ impl Ui {
                 let held = std::array::from_fn(|i| input::held(i as u8 + LOW));
                 let pedals = PEDALS.map(|(cc, _, _)| input::pedal_value(cc));
                 let last = input::last_strike();
-                if held != self.held
+                if self.recorder.tick()
+                    || held != self.held
                     || pedals != self.pedals
                     || last != self.last
                     || (meter * 41.).round() != (self.meter * 41.).round()
@@ -204,6 +213,7 @@ impl Ui {
             Event::Up(_x, _y) => self.up(),
             Event::Key(code, down) => self.key(code, down),
             Event::Blur => self.blur(),
+            Event::Quit => self.recorder.finish(),
         }
     }
     fn save_curve(&self) {
@@ -290,6 +300,7 @@ impl Ui {
             match code {
                 6 | 123 => self.octave(-1),
                 7 | 124 => self.octave(1),
+                RECORD_KEY => self.recorder.toggle(),
                 125 => self.velocity = self.velocity.saturating_sub(5).max(1),
                 126 => self.velocity = (self.velocity + 5).min(127),
                 _ => {}
@@ -330,6 +341,24 @@ impl Ui {
             return;
         }
         if (y - l.strip()).abs() < 20. {
+            let rx = x - l.record();
+            if (0.0..109.).contains(&rx) {
+                self.recorder.toggle();
+                return;
+            }
+            if (117.0..207.).contains(&rx)
+                && !matches!(self.recorder.status, Status::Recording(_) | Status::Saving)
+            {
+                if let Err(e) = self
+                    .recorder
+                    .location()
+                    .and_then(|path| window::reveal(&path))
+                {
+                    eprintln!("Could not show takes: {e}");
+                    self.recorder.status = Status::Error("Folder error");
+                }
+                return;
+            }
             if (x - 55.).abs() < 20. {
                 self.octave(-1);
             }
@@ -579,6 +608,7 @@ impl Ui {
             );
             c.text(label, (x + key + 15., y + 5.), 14., Normal, Left, color);
         }
+        self.draw_recorder(c);
         let x = w - 136.;
         c.round(x, y - 15., 97., 30., 5., EDGE);
         c.round(x + 1., y - 14., 95., 28., 4., BAR);
@@ -588,6 +618,98 @@ impl Ui {
         self.draw_keys(c);
         if self.help {
             self.guide(c);
+        }
+    }
+
+    fn draw_recorder(&self, c: &Canvas) {
+        let (x, y) = (self.layout.record(), self.layout.strip());
+        let status = self.recorder.status;
+        let live = matches!(status, Status::Recording(_));
+        let saving = status == Status::Saving;
+        c.round(
+            x,
+            y - 16.,
+            109.,
+            32.,
+            6.,
+            if live { 0x58312e } else { 0x232627 },
+        );
+        if live {
+            c.round(x + 10., y - 5., 10., 10., 2., RED);
+        } else {
+            c.circle(x + 15., y, 5., if saving { DIM } else { RED });
+        }
+        let label = if live {
+            "Stop"
+        } else if saving {
+            "Saving…"
+        } else {
+            "Record"
+        };
+        c.text(label, (x + 27., y + 5.), 14., Normal, Left, WHITE);
+        if !saving {
+            c.round(
+                x + 80.,
+                y - 10.,
+                23.,
+                20.,
+                4.,
+                if live { 0x78443e } else { EDGE },
+            );
+            c.text("R", (x + 91.5, y + 4.5), 12., Normal, Center, WHITE);
+        }
+        let x = x + 117.;
+        match status {
+            Status::Recording(seconds) => {
+                let label = if seconds >= 3600 {
+                    format!(
+                        "{}:{:02}:{:02}",
+                        seconds / 3600,
+                        seconds / 60 % 60,
+                        seconds % 60
+                    )
+                } else {
+                    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+                };
+                c.text(&label, (x + 45., y + 5.), 15., Bold, Center, RED);
+            }
+            Status::Saving => {}
+            Status::Error(message) => {
+                c.text(message, (x + 45., y + 4.), 12., Normal, Center, RED);
+            }
+            Status::Ready | Status::Saved(_) => {
+                c.round(x, y - 15., 90., 30., 5., EDGE);
+                c.round(x + 1., y - 14., 88., 28., 4., BAR);
+                if let Status::Saved(n) = status {
+                    let label = if n < 10000 {
+                        format!("Take {n:03}")
+                    } else {
+                        "Saved".into()
+                    };
+                    c.text(&label, (x + 37., y + 4.5), 12., Normal, Center, GOLD);
+                    c.line(&[(x + 70., y + 4.), (x + 78., y - 4.)], 1.5, GOLD);
+                    c.line(
+                        &[(x + 71., y - 4.), (x + 78., y - 4.), (x + 78., y + 3.)],
+                        1.5,
+                        GOLD,
+                    );
+                } else {
+                    c.line(
+                        &[
+                            (x + 12., y + 6.),
+                            (x + 12., y - 6.),
+                            (x + 18., y - 6.),
+                            (x + 20., y - 4.),
+                            (x + 27., y - 4.),
+                            (x + 27., y + 6.),
+                            (x + 12., y + 6.),
+                        ],
+                        1.4,
+                        DIM,
+                    );
+                    c.text("Takes", (x + 36., y + 5.), 13., Normal, Left, DIM);
+                }
+            }
         }
     }
 
@@ -705,12 +827,16 @@ impl Ui {
                 "Switch between bench, close mics and hall.",
             ),
             ("MIDI curve", "Drag down for softer notes, up for louder."),
+            (
+                "R / Record",
+                "Save a stereo WAV in Music/openPS. Click to reveal.",
+            ),
             ("Esc", "Silence all strings, pedals and room reflections."),
         ]
         .iter()
         .enumerate()
         {
-            let base = y + 80. + i as f64 * 29.;
+            let base = y + 77. + i as f64 * 26.;
             c.text(label, (x + 30., base), 14., Bold, Left, GOLD);
             c.text(detail, (x + 175., base), 14., Normal, Left, WHITE);
         }
@@ -801,10 +927,46 @@ fn dial(c: &Canvas, x: f64, y: f64, val: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_shortcut_click_and_quit_share_one_transport_at_every_size() {
+        assert!(!CODES.contains(&RECORD_KEY) && !PEDAL_CODES.contains(&RECORD_KEY));
+        let dir = super::super::recording::test_folder("controls");
+        let (recorder, mut tap) = Recorder::new(Some(dir.clone()));
+        let mut ui = Ui::new(recorder);
+        for (i, (width, height)) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)]
+            .into_iter()
+            .enumerate()
+        {
+            let l = Layout::new(width, height);
+            ui.layout = l;
+            let (sustain, w) = l.pedal(2);
+            assert!(l.record() > sustain + w && l.record() + 207. < l.w - 141.);
+            ui.handle(Event::Key(RECORD_KEY, true));
+            ui.handle(Event::Key(RECORD_KEY, false));
+            ui.handle(Event::Blur);
+            assert_eq!(ui.recorder.status, Status::Recording(0));
+            tap.capture(&[[0.125, -0.25]; 128]);
+            if i < 3 {
+                ui.handle(Event::Down(
+                    (l.record() + 40.) * l.scale,
+                    l.strip() * l.scale,
+                ));
+                assert_eq!(ui.recorder.status, Status::Saving);
+            }
+            ui.handle(Event::Quit);
+            assert_eq!(ui.recorder.status, Status::Saved(i as u32 + 1));
+            assert_eq!(
+                ui.recorder.location().unwrap().metadata().unwrap().len(),
+                68 + 6 * 128
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn position_buttons_keep_the_lid_setting_at_every_size() {
         for (width, height) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)] {
-            let mut ui = Ui::new();
+            let mut ui = Ui::new(Recorder::new(None).0);
             ui.layout = Layout::new(width, height);
             let l = ui.layout;
             assert!(l.pickup() + 34. < l.strip() - 36.);

@@ -3,6 +3,7 @@ mod input;
 #[cfg(target_os = "macos")]
 mod mac;
 mod offline;
+mod wave;
 
 fn standalone_settings() -> openps::Settings {
     openps::Settings {

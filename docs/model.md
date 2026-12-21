@@ -146,6 +146,12 @@ The strongest overtone ratio at velocity 70 increased in 0.8. The top octave rem
 
 The optional room check still compares Room at 0% and 46% on all 88 keys at velocity 80. It measures level changes over the first third of a second to flag unevenness. All voicing comparisons above exclude room returns.
 
+## Capturing the live signal
+
+The macOS host taps each stereo block after the master volume and soft knee, before device conversion. Following [Apple’s guidance on render callbacks](https://developer.apple.com/library/archive/qa/qa1715/_index.html), capture uses a preallocated ring of 262,144 stereo frames. A single producer writes two packed float bit patterns per frame. It publishes the whole block with one release operation. The writer acquires that count before reading, and publishes its read position after writing. A stop clears the active bit in the same word as the frame count. A per-take tag prevents a late block from entering a later recording.
+
+Only the writer creates files, quantizes samples and updates the [extensible PCM header](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible). It refreshes the length roughly once per second and finalizes all published frames at stop. The 24-bit capture preserves quiet tails for comparison without normalizing each take. The offline scores keep their original 16-bit WAV format.
+
 ## Real-time checks
 
 In a local 0.8 release build, a one-second render with 128-frame blocks, Strings, Room at zero and full sustain took about 0.29 seconds for eight notes at velocity 90. Twenty notes took about 0.38 seconds. The test held notes starting at MIDI 60, moving up 17 keys per note and wrapping at the ends. These are offline timings on one Apple silicon Mac. Process scheduling and device buffer sizes also matter. All 88 keys struck on one frame occasionally needed about 3.4 ms for an attack block, over the 2.67 ms budget at that block size.

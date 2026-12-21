@@ -7,20 +7,8 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 fn wave(path: &Path, frames: usize) -> io::Result<BufWriter<File>> {
-    let bytes = (frames * 4) as u32;
     let mut file = BufWriter::new(File::create(path)?);
-    file.write_all(b"RIFF")?;
-    file.write_all(&(36 + bytes).to_le_bytes())?;
-    file.write_all(b"WAVEfmt ")?;
-    file.write_all(&16u32.to_le_bytes())?;
-    file.write_all(&1u16.to_le_bytes())?;
-    file.write_all(&2u16.to_le_bytes())?;
-    file.write_all(&(RATE as u32).to_le_bytes())?;
-    file.write_all(&(RATE as u32 * 4).to_le_bytes())?;
-    file.write_all(&4u16.to_le_bytes())?;
-    file.write_all(&16u16.to_le_bytes())?;
-    file.write_all(b"data")?;
-    file.write_all(&bytes.to_le_bytes())?;
+    crate::wave::header(&mut file, frames, 16)?;
     Ok(file)
 }
 

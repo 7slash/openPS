@@ -21,6 +21,7 @@ pub enum Event<'a> {
     Key(u16, bool),
     Blur,
     Tick,
+    Quit,
 }
 
 type Handler = Box<dyn FnMut(Event)>;
@@ -125,6 +126,28 @@ fn string(value: &CStr) -> Id {
     }
 }
 
+/// Only called on a click on Takes or the last saved file.
+pub fn reveal(path: &std::path::Path) -> std::io::Result<()> {
+    let folder = path.is_dir();
+    let path = CString::new(path.as_os_str().as_encoded_bytes())?;
+    // SAFETY: The caller is on AppKit's main thread. NSURL copies the
+    // terminated file system representation. The URL and NSArray live
+    // until the event's autorelease pool drains.
+    unsafe {
+        let workspace = send!(class(c"NSWorkspace"), c"sharedWorkspace", Id);
+        let url = send!(class(c"NSURL"), c"fileURLWithFileSystemRepresentation:isDirectory:relativeToURL:", Id,
+            *const c_char => path.as_ptr(), Bool => folder as Bool, Id => NIL);
+        if url.is_null() || (folder && send!(workspace, c"openURL:", Bool, Id => url) == NO) {
+            return Err(std::io::Error::other("Could not open the recording folder"));
+        }
+        if !folder {
+            let files = send!(class(c"NSArray"), c"arrayWithObject:", Id, Id => url);
+            send!(workspace, c"activateFileViewerSelectingURLs:", (), Id => files);
+        }
+    }
+    Ok(())
+}
+
 extern "C" fn yes(_: Id, _: Id) -> Bool {
     YES
 }
@@ -213,6 +236,12 @@ extern "C" fn close(_: Id, _: Id, _: Id) {
     }
 }
 
+extern "C" fn terminate(_: Id, _: Id, _: Id) {
+    // Dock/system quit can terminate the process without returning from
+    // the run loop. Finalize the current take while the host is still alive.
+    dispatch(Event::Quit);
+}
+
 unsafe extern "C" fn tick(view: Id, _: Id, _: Id) {
     dispatch(Event::Tick);
     if DIRTY.replace(false) {
@@ -252,6 +281,7 @@ fn view_class() -> Result<Id, String> {
             (c"flagsChanged:", key as _, action),
             (c"windowDidResignKey:", blur as _, action),
             (c"windowWillClose:", close as _, action),
+            (c"applicationWillTerminate:", terminate as _, action),
             (c"openPSTick:", tick as _, action),
         ] {
             if class_addMethod(view, selector(name), method, encoding.as_ptr()) == NO {
@@ -335,6 +365,7 @@ unsafe fn show(app: Id, view: Id, frame: Rect) -> Result<(), String> {
         send!(window, c"setAppearance:", (), Id => appearance);
         send!(window, c"setContentMinSize:", (), Size => Size { width: 880., height: 540. });
         send!(window, c"setContentView:", (), Id => view);
+        send!(app, c"setDelegate:", (), Id => view);
         send!(window, c"setDelegate:", (), Id => view);
         send!(window, c"makeFirstResponder:", Bool, Id => view);
         send!(window, c"center", ());
@@ -348,6 +379,7 @@ unsafe fn show(app: Id, view: Id, frame: Rect) -> Result<(), String> {
         }
         send!(app, c"run", ());
         send!(timer, c"invalidate", ());
+        send!(app, c"setDelegate:", (), Id => NIL);
         send!(window, c"setDelegate:", (), Id => NIL);
         send!(window, c"release", ());
     }

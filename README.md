@@ -14,8 +14,19 @@ Open **dist/openPS.app** on this Mac. Start with the **A**, **D** and **G** keys
 | Up / down arrows | Set computer-key velocity. |
 | Mouse | Click or drag on the 88 keys. The front of a key plays louder. Drag a dial up or right to increase its value. |
 | C / V / Space | Hold soft, sostenuto or sustain. Click a pedal to latch it. Sostenuto captures the keys down at the moment you press it. |
+| R or Record | Start a stereo take. Press again to stop and save. |
 | Escape | Silence all notes and clear the pedals and room tail. |
 | Command-Q | Quit. |
+
+### Record a take
+
+Press **R** or click **Record** above the keys. The red timer counts recorded audio. Play from a MIDI controller, the computer keyboard or the on-screen keys. Leave time for the last notes to decay, then press **R** again or click **Stop**. Closing the window or quitting normally also finishes the take.
+
+Click the gold **Take 001** label to reveal the file in Finder. **Takes** opens the folder before your first recording. The app creates numbered files such as `~/Music/openPS/openPS Take 001.wav` and never replaces a previous take.
+
+Each take is a 48 kHz, 24-bit stereo WAV of the piano output, including volume, listening position, lid, room and pedal changes. The microphone, other apps and the Mac’s speaker volume are outside this path. For a direct comparison with another piano, record its output separately. Try the same phrase with a few isolated soft, medium and hard attacks before adding pedal.
+
+Allow about 17.3 MB per minute. A take approaching the 4 GiB WAV limit stops after about 4 hours 8 minutes. If the writer falls over five seconds behind, capture stops and **Disk too slow** appears. The completed prefix remains in the folder. **Save failed** means the file could be incomplete or missing. Check free space and access to Music, then start another take.
 
 ### Adjust a sensitive MIDI keyboard
 
