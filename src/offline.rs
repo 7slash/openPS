@@ -1,5 +1,5 @@
 //! Small original performance for comparing successive model changes.
-//! All sounds, including the room tail, come directly from the live engine.
+//! The performance uses the same dry default settings as the app.
 use openps::{Piano, RATE};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -23,6 +23,7 @@ pub fn demo(path: &Path) -> io::Result<()> {
     file.write_all(b"data")?;
     file.write_all(&BYTES.to_le_bytes())?;
     let mut piano = Piano::new();
+    piano.configure(crate::standalone_settings());
     let mut buf = vec![[0.; 2]; BEAT];
     let sequence: [&[(u8, u8)]; 32] = [
         &[(38, 78), (57, 64)],

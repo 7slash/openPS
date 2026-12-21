@@ -80,7 +80,11 @@ unsafe extern "C" fn receive(_: *const ReceiveBlock, list: *const u32, _: *mut c
         for _ in 0..*list.add(1) {
             let count = *packet.add(2) as usize;
             let words = packet.add(3);
-            decode(std::slice::from_raw_parts(words, count), crate::input::midi);
+            // MIDITimeStamp is a UInt64, only 4-byte aligned here.
+            let stamp = packet.cast::<u64>().read_unaligned();
+            decode(std::slice::from_raw_parts(words, count), |status, a, b| {
+                crate::input::midi_at(status, a, b, stamp)
+            });
             packet = words.add(count);
         }
     }
@@ -96,11 +100,10 @@ fn decode(mut words: &[u32], mut send: impl FnMut(u8, u8, u8)) {
             return;
         };
         if kind == 2 {
-            let [_, mut status, a, b] = word.to_be_bytes();
+            let [_, status, a, b] = word.to_be_bytes();
             if matches!(status >> 4, 8 | 9 | 11) && a < 128 && b < 128 {
-                if status >> 4 == 9 && b == 0 {
-                    status -= 0x10; // Zero-velocity Note On means Note Off.
-                }
+                // Preserve a zero-velocity Note On so input can distinguish
+                // it from an explicit Note Off with release velocity zero.
                 send(status, a, b);
             }
         }
@@ -228,7 +231,7 @@ mod tests {
             [
                 (0x9f, 60, 92),
                 (0xb4, 64, 65),
-                (0x8f, 60, 0),
+                (0x9f, 60, 0),
                 (0x83, 67, 52)
             ]
         );

@@ -1,4 +1,4 @@
-use openps::{HIGH, LOW, Piano, RATE, Settings};
+use openps::{HIGH, LOW, Piano, Position, RATE, Settings};
 
 fn play(p: &mut Piano, frames: usize) -> Vec<[f32; 2]> {
     let mut buf = vec![[0.; 2]; frames];
@@ -85,7 +85,18 @@ fn pedal_releases_dampers_without_reviving_old_notes() {
     play(&mut p, RATE * 3);
     p.pedal(64, 127);
     let tail = play(&mut p, RATE / 3);
-    assert!(tail.iter().flatten().all(|x| x.abs() < 0.001));
+    // Compare with the mechanical sound of a fresh pedal press. That
+    // press now moves the dampers and excites the otherwise silent wires.
+    p.silence();
+    p.pedal(64, 127);
+    let reference = play(&mut p, RATE / 3);
+    assert!(power(&reference) > 1e-10);
+    assert!(
+        tail.iter()
+            .flatten()
+            .zip(reference.iter().flatten())
+            .all(|(x, y)| (x - y).abs() < 0.0001)
+    );
 }
 
 #[test]
@@ -114,7 +125,8 @@ fn half_pedal_extends_decay_and_sostenuto_only_catches_held_notes() {
     let open = decay(127, false, false);
     assert!(dry < half && half < open);
     assert!(decay(0, false, true) > 100. * dry);
-    assert_eq!(decay(0, true, true), dry);
+    // The latch makes a quiet mechanical sound even with no keys caught.
+    assert!((decay(0, true, true) - dry).abs() < dry * 0.01);
 }
 
 #[test]
@@ -174,20 +186,144 @@ fn una_corda_and_felt_change_hammer_response() {
 }
 
 #[test]
+fn accents_have_room_at_the_top_of_the_velocity_range() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        room: 0.,
+        ..Default::default()
+    });
+    for note in 60..=83 {
+        let [medium, strong, maximum] = [95, 110, 127].map(|velocity| {
+            piano.silence();
+            piano.note_on(note, velocity);
+            power(&play(&mut piano, RATE / 8))
+        });
+        // Even a fairly hard stroke should leave about 3 dB for an accent.
+        assert!(strong > medium && maximum > 2. * strong, "note {note}");
+    }
+}
+
+#[test]
+fn held_notes_keep_ringing_past_the_first_second() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        room: 0.,
+        ..Default::default()
+    });
+    for note in [60, 64, 69, 74, 79, 84] {
+        piano.silence();
+        piano.note_on(note, 85);
+        let signal = play(&mut piano, RATE * 11 / 10);
+        let hit = power(&signal[..RATE / 10]);
+        // Earlier unison tuning produced a synchronized 30–40 dB dip.
+        for window in signal[RATE / 2..].chunks(RATE / 10) {
+            assert!(power(window) > 0.01 * hit, "note {note}");
+        }
+    }
+}
+
+#[test]
+fn hard_restrikes_bring_out_the_third_partial() {
+    let mut piano = Piano::new();
+    for note in [79, 84] {
+        piano.silence();
+        let pitch = 440. * ((note - 69) as f32 / 12.).exp2();
+        let mut ratios = Vec::new();
+        for velocity in [40, 40, 75, 75, 114, 114, 114] {
+            piano.note_on(note, velocity);
+            let hit = play(&mut piano, RATE * 7 / 60);
+            piano.note_off(note);
+            play(&mut piano, RATE * 7 / 120);
+            // Integrate a narrow band around each partial using an 80 ms
+            // Hann window. The ratio cancels any change in master gain.
+            let onset = &hit[..RATE * 80 / 1000];
+            let band = |center: f32| {
+                let mut sum = 0.;
+                for offset in -3..=5 {
+                    let hz = center + offset as f32 * RATE as f32 / onset.len() as f32;
+                    let mut bins = [[0.; 2]; 2];
+                    for (i, frame) in onset.iter().enumerate() {
+                        let phase = std::f32::consts::TAU * i as f32;
+                        let w = 0.5 - 0.5 * (phase / onset.len() as f32).cos();
+                        let (s, c) = (phase * hz / RATE as f32).sin_cos();
+                        for (bin, sample) in bins.iter_mut().zip(frame) {
+                            bin[0] += w * sample * c;
+                            bin[1] += w * sample * s;
+                        }
+                    }
+                    sum += bins.iter().flatten().map(|x| x * x).sum::<f32>();
+                }
+                sum
+            };
+            ratios.push(band(3. * pitch) / band(pitch));
+        }
+        let medium = (ratios[2] + ratios[3]) / 2.;
+        let hard = ratios[4..].iter().sum::<f32>() / 3.;
+        assert!(hard > medium * 4., "note {note}: {ratios:?}");
+    }
+}
+
+#[test]
 fn treble_attack_leaves_an_audible_sustain() {
     let mut piano = Piano::new();
     piano.configure(Settings {
         room: 0.,
         ..Default::default()
     });
-    for note in [84, 91, 96, 100, 104] {
+    for note in 84..=HIGH {
         piano.silence();
         piano.note_on(note, 80);
         let signal = play(&mut piano, RATE * 3 / 10);
         let onset = power(&signal[..RATE * 3 / 100]);
         let sustain = power(&signal[RATE / 5..]);
-        assert!(sustain > onset * 0.06, "short treble sustain at {note}");
-        assert!(onset < 0.004, "excessive onset at {note}");
+        // Keep the 200–300 ms window within about 11 dB of the onset.
+        assert!(sustain > onset * 0.08, "short treble sustain at {note}");
+        assert!(onset < 0.001, "excessive onset at {note}");
+    }
+}
+
+#[test]
+fn soft_treble_keeps_the_played_octave() {
+    let mut piano = Piano::new();
+    for note in 84..=HIGH {
+        piano.silence();
+        piano.note_on(note, 40);
+        let signal = play(&mut piano, RATE * 120 / 1000);
+        let ring = &signal[RATE * 40 / 1000..];
+        // Half a cycle shifts the fundamental by 180 degrees but leaves
+        // the octave in phase. Allow for stretch and whole-sample lag.
+        let hz = 440. * ((note - 69) as f32 / 12.).exp2();
+        let lag = (RATE as f32 / (2. * hz)).round() as usize;
+        let a = &ring[..ring.len() - lag];
+        let b = &ring[lag..];
+        let cross = a
+            .iter()
+            .flatten()
+            .zip(b.iter().flatten())
+            .map(|(x, y)| x * y)
+            .sum::<f32>()
+            / (2 * a.len()) as f32;
+        assert!(cross < -0.6 * (power(a) * power(b)).sqrt(), "note {note}");
+    }
+}
+
+#[test]
+fn adjacent_keys_have_consistent_attack_levels() {
+    let mut piano = Piano::new();
+    let mut previous: Option<f32> = None;
+    for note in LOW..=HIGH {
+        piano.silence();
+        piano.note_on(note, 70);
+        let signal = play(&mut piano, RATE / 10);
+        let level = power(&signal[RATE / 100..]);
+        if let Some(last) = previous {
+            // A deep notch in the plate response once produced a 10 dB
+            // step from D#5 to E5. Keep adjacent keys within about 6 dB.
+            assert!((0.25..4.).contains(&(level / last)), "note {note}");
+        }
+        previous = Some(level);
     }
 }
 
@@ -204,4 +340,145 @@ fn quiet_treble_notes_grow_with_velocity() {
             last = level;
         }
     }
+}
+
+#[test]
+fn pickups_change_arrival_time_and_room_balance() {
+    let mut arrivals = Vec::new();
+    let mut ambience = Vec::new();
+    for position in [Position::Strings, Position::Player, Position::Hall] {
+        let record = |room| {
+            struck(
+                83,
+                Settings {
+                    position,
+                    room,
+                    ..Default::default()
+                },
+            )
+        };
+        let dry = record(0.);
+        let mut wet = record(1.);
+        arrivals.push(
+            dry.iter()
+                .position(|[l, r]| l.abs() + r.abs() > 1e-6)
+                .unwrap(),
+        );
+        for (sample, reference) in wet.iter_mut().flatten().zip(dry.iter().flatten()) {
+            *sample -= reference;
+        }
+        ambience.push(power(&wet) / power(&dry));
+    }
+    assert!(
+        arrivals[0] < arrivals[1] && arrivals[1] + RATE / 150 < arrivals[2],
+        "{arrivals:?}"
+    );
+    assert!(
+        ambience[0] < ambience[1] && ambience[1] < ambience[2],
+        "{ambience:?}"
+    );
+}
+
+#[test]
+fn switching_pickups_preserves_the_held_note_and_room() {
+    let mut piano = Piano::new();
+    piano.note_on(69, 80);
+    let player = play(&mut piano, RATE / 5);
+    let hall = Settings {
+        position: Position::Hall,
+        ..Default::default()
+    };
+    piano.configure(hall);
+    let switched = play(&mut piano, RATE / 5);
+    let always_player = struck(80, Settings::default());
+    let always_hall = struck(80, hall);
+    assert_eq!(player, always_player[..RATE / 5]);
+    for channel in 0..2 {
+        assert!((switched[0][channel] - always_player[RATE / 5][channel]).abs() < 0.001);
+    }
+    assert_eq!(
+        switched[RATE / 6..],
+        always_hall[RATE / 5 + RATE / 6..2 * RATE / 5]
+    );
+    piano.silence();
+    piano.note_on(69, 80);
+    assert_eq!(play(&mut piano, RATE / 5), always_hall[..RATE / 5]);
+}
+
+#[test]
+fn pedal_travel_excites_the_idle_case_and_slow_lifts_are_quieter() {
+    let mut p = Piano::new();
+    for cc in [64, 66, 67] {
+        p.silence();
+        p.pedal(cc, 127);
+        let down = power(&play(&mut p, RATE / 8));
+        p.pedal(cc, 0);
+        let up = power(&play(&mut p, RATE / 8));
+        assert!((1e-10..1e-5).contains(&down), "down {cc} {down}");
+        assert!((1e-10..1e-5).contains(&up), "up {cc} {up}");
+        p.silence();
+        assert_eq!(power(&play(&mut p, 1024)), 0.);
+    }
+    p.pedal(64, 127);
+    let fast = play(&mut p, RATE / 2);
+    p.silence();
+    let mut slow = vec![[0.; 2]; RATE / 2];
+    for (i, chunk) in slow.chunks_mut(150).enumerate() {
+        p.pedal(64, (i + 1).min(127) as u8);
+        p.render(chunk);
+    }
+    assert!(power(&fast) > 8. * power(&slow));
+}
+
+#[test]
+fn repeated_controller_values_do_not_retrigger_mechanics() {
+    let mut p = Piano::new();
+    let mut q = Piano::new();
+    p.pedal(64, 127);
+    for _ in 0..80 {
+        q.pedal(64, 127);
+        assert_eq!(play(&mut p, 256), play(&mut q, 256));
+    }
+}
+
+#[test]
+fn half_pedal_and_lid_sweeps_let_a_dense_chord_decay() {
+    let mut p = Piano::new();
+    p.pedal(64, 127);
+    for n in [28, 40, 47, 52, 56, 59, 64, 68, 71, 76, 83, 88] {
+        p.note_on(n, 106);
+    }
+    let attack = power(&play(&mut p, RATE / 8));
+    assert!((0.001..0.5).contains(&attack));
+    p.pedal(123, 0);
+    for i in 0..24 {
+        p.configure(Settings {
+            lid: (i % 3) as f32 / 2.,
+            position: Position::Strings,
+            ..Default::default()
+        });
+        p.pedal(64, 78 - i);
+        let block = play(&mut p, RATE / 24);
+        assert!((1e-12..0.45).contains(&power(&block)));
+    }
+    p.pedal(64, 0);
+    let tail = play(&mut p, RATE * 2);
+    assert!(power(&tail[RATE * 3 / 2..]) < attack * 1e-5);
+}
+
+#[test]
+fn a_held_g5_no_longer_drops_out_and_surges_back() {
+    let mut p = Piano::new();
+    p.configure(Settings {
+        position: Position::Strings,
+        ..Default::default()
+    });
+    p.note_on(79, 120);
+    let note = play(&mut p, RATE * 5);
+    let window = |t: usize| power(&note[t * RATE..t * RATE + RATE / 5]);
+    // In 0.7 the sound at 4 seconds was 8.7 dB louder than at 2 s.
+    // Keep room for beats while retaining a distinct, audible tail.
+    assert!(window(2) > window(0) * 0.0005);
+    assert!(window(4) > window(0) * 1e-6);
+    assert!(window(4) < 2. * window(2));
 }

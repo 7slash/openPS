@@ -1,6 +1,8 @@
 //! Modal solution of a stiff string. SI units throughout, except that the
 //! felt law is expressed in millimetres to keep its coefficients readable.
-use super::{DT, Pedals};
+mod damper;
+use self::damper::Damper;
+use super::DT;
 use std::f32::consts::{PI, TAU};
 
 /// Approximate concert-grand scale. Interpolate physical dimensions in log
@@ -9,12 +11,18 @@ struct Scale {
     hz: f32,
     length: f32,
     tension: f32,
+    wound: bool,
     core_mm: f32,
     count: usize,
     hammer_g: f32,
+    upper_weight: f32,
     stiffness: f32,
+    hardening: f32,
     surface: f32,
+    felt_depth: f32,
+    inner_stiffness: f32,
     strike: f32,
+    relaxation: f32,
 }
 
 fn curve(note: u8, knots: &[(u8, f32)]) -> f32 {
@@ -30,89 +38,174 @@ fn curve(note: u8, knots: &[(u8, f32)]) -> f32 {
 impl Scale {
     fn new(note: u8) -> Self {
         let n = note as f32 - 69.0;
-        Self {
+        // Effective cubic coefficient at the transition to hard blows.
+        // Blend cubic and quartic terms so a compressed crown stiffens
+        // more rapidly than an initially soft layer.
+        let stiffness = curve(
+            note,
+            &[
+                (21, 445.),
+                (35, 495.),
+                (41, 350.),
+                (60, 600.),
+                (78, 1120.),
+                (96, 6700.),
+                (108, 24500.),
+            ],
+        );
+        let depth = (215. / stiffness).cbrt();
+        let crown = curve(
+            note,
+            &[
+                (21, 1.),
+                (35, 0.95),
+                (48, 0.7),
+                (60, 0.52),
+                (68, 0.69),
+                (78, 1.),
+                (108, 1.),
+            ],
+        );
+        let mut scale = Self {
+            wound: note <= 40,
             hz: 440.0 * (n / 12.0).exp2(),
             length: curve(
                 note,
                 &[
-                    (21, 2.04),
+                    (21, 2.018),
                     (32, 1.71),
-                    (43, 1.31),
-                    (48, 1.14),
-                    (60, 0.64),
-                    (72, 0.337),
+                    (40, 1.38),
+                    (41, 1.79),
+                    (45, 1.47),
+                    (48, 1.25),
+                    (60, 0.674),
+                    (69, 0.405),
+                    (72, 0.343),
                     (84, 0.178),
                     (96, 0.094),
-                    (108, 0.050),
+                    (108, 0.052),
                 ],
             ),
-            tension: curve(
-                note,
-                &[
-                    (21, 1210.),
-                    (31, 1010.),
-                    (43, 790.),
-                    (60, 730.),
-                    (96, 765.),
-                    (108, 705.),
-                ],
-            ),
+            tension: curve(note, &[(21, 1210.), (31, 1010.), (40, 840.)]),
             core_mm: curve(
                 note,
                 &[
-                    (21, 1.44),
-                    (31, 1.21),
-                    (43, 1.07),
+                    (21, 1.47),
+                    (25, 1.38),
+                    (28, 1.21),
+                    (29, 1.15),
+                    (33, 1.07),
+                    (36, 1.01),
+                    (40, 1.02),
+                    (41, 1.16),
+                    (45, 1.10),
+                    (48, 1.07),
                     (60, 1.00),
+                    (69, 0.98),
                     (84, 0.89),
-                    (108, 0.77),
+                    (108, 0.8),
                 ],
             ),
+            // CFX scale breakpoints by key index. See Tominaga & Sato
+            // section 3 and the calibration notes in docs/model.md.
             count: match note {
-                21..=29 => 1,
-                30..=43 => 2,
+                21..=28 => 1,
+                29..=33 => 2,
                 _ => 3,
             },
+            upper_weight: ((note as f32 - 39.) / 21.).clamp(0., 1.),
             hammer_g: curve(
                 note,
-                &[(21, 11.8), (48, 9.7), (69, 7.7), (90, 5.4), (108, 3.9)],
+                &[(21, 13.2), (48, 10.8), (69, 9.12), (90, 6.9), (108, 5.33)],
             ),
-            // Initial tangent of the felt (N/mm). The short treble
-            // contacts still need a finite restoring force at pianissimo.
+            // Surface stiffness (N/mm) after the loose fibres compress.
             surface: curve(
                 note,
                 &[
                     (21, 0.36),
                     (48, 1.25),
                     (60, 4.),
-                    (72, 26.),
-                    (84, 90.),
-                    (96, 280.),
-                    (108, 790.),
+                    (72, 16.),
+                    (78, 14.),
+                    (84, 32.),
+                    (87, 220.),
+                    (90, 710.),
+                    (96, 1320.),
+                    (108, 4850.),
                 ],
             ),
-            // Additional nonlinear force in N at 1 mm compression.
-            stiffness: curve(
+            // Estimated depth to denser felt in mm, and incremental
+            // hardening in N/mm³ once the outer layer is compressed.
+            felt_depth: curve(
                 note,
                 &[
-                    (21, 24.),
-                    (42, 50.),
-                    (60, 190.),
-                    (78, 700.),
-                    (96, 4300.),
-                    (108, 23500.),
+                    (21, 0.468),
+                    (41, 0.486),
+                    (60, 0.4725),
+                    (69, 0.414),
+                    (77, 0.350),
+                    (84, 0.2115),
+                    (89, 0.126),
+                    (96, 0.0702),
+                    (108, 0.0423),
                 ],
             ),
+            inner_stiffness: curve(
+                note,
+                &[
+                    (21, 47600.),
+                    (41, 31500.),
+                    (60, 38500.),
+                    (69, 67200.),
+                    (77, 12000.),
+                    (84, 16400.),
+                    (89, 25200.),
+                    (96, 126000.),
+                    (108, 224000.),
+                ],
+            ),
+            stiffness: 0.11 * crown * stiffness,
+            hardening: 0.89 * crown * stiffness / depth,
+            // Approximate the effective contact relaxation by register.
+            relaxation: 1.
+                - (-DT
+                    / curve(
+                        note,
+                        &[
+                            (21, 0.000055),
+                            (55, 0.000060),
+                            (78, 0.00027),
+                            (108, 0.000105),
+                        ],
+                    ))
+                .exp(),
             strike: curve(
                 note,
                 &[
                     (21, 0.126),
-                    (48, 0.116),
-                    (72, 0.133),
-                    (90, 0.107),
-                    (108, 0.082),
+                    (48, 0.119),
+                    (69, 0.12),
+                    (78, 0.106),
+                    (84, 0.089),
+                    (90, 0.093),
+                    (96, 0.084),
+                    (108, 0.054),
                 ],
             ),
+        };
+        scale.retension();
+        scale
+    }
+
+    // On plain steel the gauge fixes the linear density. Solve the
+    // stiff-string fundamental for tension. Wound wires instead use an
+    // estimated tension, with the winding included in effective density.
+    fn retension(&mut self) {
+        if !self.wound {
+            let d = self.core_mm * 0.001;
+            let density = 7860. * PI * d * d * 0.25;
+            self.tension = density * (2. * self.hz * self.length).powi(2)
+                - YOUNG * PI.powi(3) * d.powi(4) / (64. * self.length.powi(2));
         }
     }
 
@@ -142,21 +235,27 @@ fn octave_width(note: u8, lower: &Scale, upper: &Scale) -> f32 {
 pub(super) fn keyboard() -> Vec<Course> {
     use crate::{HIGH, LOW};
     let mut scales: Vec<_> = (LOW..=HIGH).map(Scale::new).collect();
-    let width = |i: usize| octave_width(LOW + i as u8, &scales[i], &scales[i + 12]);
-    let mut cents = [0.; (HIGH - LOW + 1) as usize];
-    let a4 = (69 - LOW) as usize;
-    // Temper A3..A4 evenly within its stretched octave, keeping A4 at 440.
-    for step in 1..12 {
-        cents[a4 - step] = -width(a4 - 12) * step as f32 / 12.;
-    }
-    for i in (0..=a4 - 12).rev() {
-        cents[i] = cents[i + 12] - width(i);
-    }
-    for i in a4 + 1..scales.len() {
-        cents[i] = cents[i - 12] + width(i - 12);
-    }
-    for (scale, shift) in scales.iter_mut().zip(cents) {
-        scale.hz *= (shift / 1200.).exp2();
+    // Stretch slightly changes the tension, which changes the stretch.
+    // Iterate from the same temperament until both agree.
+    let equal: Vec<_> = scales.iter().map(|s| s.hz).collect();
+    for _ in 0..5 {
+        let width = |i: usize| octave_width(LOW + i as u8, &scales[i], &scales[i + 12]);
+        let mut cents = [0.; (HIGH - LOW + 1) as usize];
+        let a4 = (69 - LOW) as usize;
+        // Temper A3..A4 evenly within its stretched octave, keeping A4 at 440.
+        for step in 1..12 {
+            cents[a4 - step] = -width(a4 - 12) * step as f32 / 12.;
+        }
+        for i in (0..=a4 - 12).rev() {
+            cents[i] = cents[i + 12] - width(i);
+        }
+        for i in a4 + 1..scales.len() {
+            cents[i] = cents[i - 12] + width(i - 12);
+        }
+        for ((scale, shift), hz) in scales.iter_mut().zip(cents).zip(&equal) {
+            scale.hz = hz * (shift / 1200.).exp2();
+            scale.retension();
+        }
     }
     (LOW..=HIGH)
         .zip(scales)
@@ -175,29 +274,106 @@ struct Modes {
     sin: [f32; 4],
     port: [f32; 4],
     contact: [f32; 4],
-    displacement: [f32; 4],
+    inverse_omega: [f32; 4],
+    felt_loss: [f32; 4],
+}
+
+// Axial strain caused by changes of transverse slope. Each strain
+// component moves around a time-varying equilibrium, leaving a free
+// longitudinal vibration after the hammer separates.
+struct AxialMode {
+    strain: f32,
+    velocity: f32,
+    cos: f32,
+    sin: f32,
+    pickup: f32,
+}
+
+impl AxialMode {
+    fn new(hz: f32, pickup: f32) -> Self {
+        let (s, c) = (TAU * hz * DT).sin_cos();
+        let decay = (-(5.5 + 0.002 * hz) * DT).exp();
+        Self {
+            strain: 0.,
+            velocity: 0.,
+            cos: c * decay,
+            sin: s * decay,
+            pickup: pickup * ((11000. - hz) / 3000.).clamp(0., 1.),
+        }
+    }
+
+    fn step(&mut self, extension: f32) -> f32 {
+        let x = self.strain + extension;
+        let residual = self.cos * x + self.sin * self.velocity;
+        self.velocity = self.cos * self.velocity - self.sin * x;
+        self.strain = residual - extension;
+        self.pickup * residual
+    }
+}
+
+// Immutable reference rotations live outside the per-sample hot loop.
+struct Stretch {
+    cos: [f32; 4],
+    sin: [f32; 4],
+    sensitivity: [f32; 4],
+    slope: [f32; 4],
+}
+
+// Two projections of the rounded hammer face onto a group of modes. The
+// contact widens under load. Only the active blow needs these coefficients.
+struct Patch {
+    surface: [f32; 4],
+    widening: [f32; 4],
 }
 
 struct Wire {
+    vertical_groups: usize,
+    tilt: f32,
+    stretch: Vec<Stretch>,
+    tension_phase: u8,
+    stretch_gain: f32,
     modes: Vec<Modes>,
     inv_mass: f32,
-    contact_inv_mass: f32,
-    axial: [f32; 4],
+    patches: Vec<Patch>,
+    clearance: f32,
+    damper_shape: [[f32; 4]; 3],
+    axial_gain: f32,
+    slopes: Vec<[f32; 4]>,
+    longitudinal: Vec<AxialMode>,
 }
 
 impl Wire {
-    fn new(scale: &Scale, cents: f32) -> Self {
+    fn new(scale: &Scale, cents: f32, clearance: f32) -> Self {
         let hz = scale.hz * (cents / 1200.).exp2();
-        let b = scale.inharmonicity();
-        let speed = 2. * hz * scale.length / (1. + b).sqrt();
-        let density = scale.tension / speed.powi(2); // effective kg/m, including winding
+        // Tune by changing tension at fixed mass per length. Estimate
+        // differences in the bending term independently of the tuning
+        // offsets, using the wire's seating at the two bearings.
+        let nominal = scale.inharmonicity();
+        let density = scale.tension * (1. + nominal) / (2. * scale.hz * scale.length).powi(2);
+        let seat = (clearance * 95_000. - 0.96).clamp(-1., 1.);
+        let bending = nominal * scale.tension * (1. + scale.upper_weight * 0.009 * seat);
+        let tension = density * (2. * hz * scale.length).powi(2) - bending;
+        let b = bending / tension;
+        let speed = (tension / density).sqrt();
         let inv_mass = 2. / (density * scale.length);
         let mut modes = Vec::new();
-        let mut contact_inv_mass = 0.;
-        let mut lateral = Modes::default();
-        let mut axial = [0.; 4];
+        let mut horizontal = Vec::with_capacity(2);
+
+        let mut slopes = Vec::new();
         let area = PI * (scale.core_mm * 0.0005).powi(2);
-        for i in 0..96 {
+        // Width of the group of damper felts, from ~9 cm to ~4 cm.
+        let width = (0.065 * scale.length.sqrt()).clamp(0.04, 0.09) / scale.length;
+        let center = scale.strike + 0.055;
+        let mut damper_shape = [[0.; 4]; 3];
+        let axial_hz = (YOUNG * area / density).sqrt() / (2. * scale.length);
+        // The wrap adds internal friction, particularly at short
+        // wavelengths. The quadratic term dominates in the high tail.
+        let (excess_loss, bending_loss) = if scale.wound {
+            (0.135, 8.5e-7)
+        } else {
+            (0.24, 1.05e-7)
+        };
+        for i in 0..192 {
             let n = (i + 1) as f32;
             let dispersion = (1. + b * n * n).sqrt();
             let freq = hz * n * dispersion / (1. + b).sqrt();
@@ -205,103 +381,286 @@ impl Wire {
                 break;
             }
             let omega = TAU * freq;
-            let patch = 0.0028 * (scale.hammer_g / 10.).sqrt();
+            let patch = 0.0016 * (scale.hammer_g / 10.).sqrt();
             let contact = (PI * n * scale.strike).sin()
                 * (-0.5 * (n * PI * patch / scale.length).powi(2)).exp();
             // Frequency-dependent losses in addition to energy leaving via the bridge.
             let loss = 0.15
-                + 0.00045 * hz
+                + 0.00021 * hz
                 + 0.00012 * freq
-                + 1.05e-7 * freq * freq
-                + 0.033 * (n - 1.).powf(1.24)
-                + 0.00145 * (freq - hz);
+                + 5.0e-8 * hz * hz
+                + excess_loss
+                    * (bending_loss * (freq * freq - hz * hz)
+                        + 0.012 * (n - 1.).powf(1.21)
+                        + 0.00084 * (freq - hz));
+            // Short speaking lengths lose energy from upper partials quickly.
+            let termination = ((hz - 280.) / 600.).clamp(0., 1.);
+            let loss = loss + termination * (0.00063 * (freq - hz) + 1.2e-7 * (freq - hz).powi(2));
+            let loss = loss * (1. + 0.12 * seat);
             let decay = (-loss * DT).exp();
             let (s, c) = (omega * DT).sin_cos();
             let j = i % 4;
             if j == 0 {
                 modes.push(Modes::default());
             }
+            // Limit products of transverse partials to below Nyquist.
+            if freq < 11000. && i < 32 {
+                if j == 0 {
+                    slopes.push([0.; 4]);
+                }
+                slopes[i / 4][j] = 1. / (speed * dispersion);
+            }
             let m = &mut modes[i / 4];
+            // Average squared motion under the felt patch. Retain loss
+            // at a node from other contact surfaces and the opposite plane.
+            let half = PI * n * width;
+            m.felt_loss[j] = 1. - 0.39 * (TAU * n * center).cos() * half.sin() / half;
+            // Resolve the lower partials at the pad for intermittent
+            // contact, leaving room for the nonlinear sum frequencies.
+            if i < 12 && freq < 6500. {
+                let phase = 0.5 * half;
+                damper_shape[i / 4][j] = (PI * n * center).sin() * phase.sin() / phase;
+            }
             m.sin[j] = s * decay;
             m.cos[j] = c * decay;
             m.contact[j] = contact;
-            m.displacement[j] = contact / omega;
-            contact_inv_mass += inv_mass * contact * contact;
+            m.inverse_omega[j] = omega.recip();
             // Transverse force at the far end is -T du/dx. Opposite
             // polarities for even and odd modes give the correct travel time.
             let sign = if i % 2 == 0 { 1. } else { -1. };
-            m.port[j] = sign * scale.tension / (speed * dispersion);
-            if i < 4 {
-                // The second polarization is weakly excited by a slightly
-                // oblique strike. Reduced bridge motion lets it ring on.
-                let ratio = 1. + 0.00044 * (1. + 0.34 * cents);
-                let (s, c) = (omega * DT * ratio).sin_cos();
-                lateral.sin[j] = s * decay;
-                lateral.cos[j] = c * decay;
-                lateral.port[j] = 0.26 * m.port[j];
-                lateral.contact[j] = -0.14 * contact;
-                lateral.displacement[j] = lateral.contact[j] / (omega * ratio);
-                contact_inv_mass += inv_mass * lateral.contact[j].powi(2);
-                // Quasi-static extension from the integral of squared slope.
-                // Retain low modes only, below half Nyquist before squaring.
-                if freq < 11_500. {
-                    axial[j] = 0.10 * YOUNG * area / (4. * (speed * dispersion).powi(2));
+            m.port[j] = sign * tension / (speed * dispersion);
+            if i < 8 && freq < 9500. {
+                if j == 0 {
+                    horizontal.push(Modes::default());
                 }
+                let lateral = &mut horizontal[i / 4];
+                // An oblique strike also excites the lateral polarization.
+                // A slight frequency split and lower loss let it ring on.
+                // The pin supports sideways bending over a slightly
+                // different effective length. The two directions drift
+                // apart faster for high partials.
+                let split = 0.00019 * (1. + 0.39 * seat + 0.35 * (hz * 0.036).sin());
+                let ratio = 1. + split * (1. + 0.12 * (n - 1.));
+                let (s, c) = (omega * DT * ratio).sin_cos();
+                lateral.felt_loss[j] = m.felt_loss[j];
+                let ring = (-loss * 0.78 * DT).exp();
+                lateral.sin[j] = s * ring;
+                lateral.cos[j] = c * ring;
+                lateral.port[j] = m.port[j];
+                lateral.contact[j] = (0.25 + 0.06 * seat) * contact;
+                lateral.inverse_omega[j] = (omega * ratio).recip();
             }
         }
-        modes.push(lateral);
+        let vertical_groups = modes.len();
+        modes.extend(horizontal);
+        // Gaussian pressure widths from 1.6 to 4.0 mm for a 10 g hammer.
+        // Use the same spatial shape for each direction of vibration.
+        let width_delta = (0.0040_f32.powi(2) - 0.0016_f32.powi(2)) * scale.hammer_g / 10.;
+        let patches = modes
+            .iter()
+            .enumerate()
+            .map(|(i, m)| Patch {
+                surface: m.contact,
+                widening: std::array::from_fn(|j| {
+                    let n = 4 * (i % vertical_groups) + j + 1;
+                    let k = PI * n as f32 / scale.length;
+                    m.contact[j] * (-0.5 * k * k * width_delta).exp_m1()
+                }),
+            })
+            .collect();
+        let stretch = modes
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let slope = std::array::from_fn(|j| {
+                    let n = 4 * (i % vertical_groups) + j + 1;
+                    1. / (1. + b * (n * n) as f32)
+                });
+                Stretch {
+                    cos: m.cos,
+                    sin: m.sin,
+                    slope,
+                    sensitivity: std::array::from_fn(|j| m.sin[j].atan2(m.cos[j]) * slope[j]),
+                }
+            })
+            .collect();
         Self {
+            vertical_groups,
+            tilt: 0.14 + 0.044 * seat,
             modes,
+            tension_phase: 0,
+            stretch,
+            // The short treble wires are particularly stiff axially.
+            // Model end compliance as additional elastic length in
+            // series with the speaking length, including the backscale.
+            stretch_gain: (scale.length / (1.65 * scale.length + 0.19)) * YOUNG * area
+                / (16. * tension * speed * speed),
             inv_mass,
-            contact_inv_mass,
-            axial,
+            patches,
+            clearance,
+            damper_shape,
+            axial_gain: 0.25 * YOUNG * area,
+            slopes,
+            longitudinal: (1..=4)
+                .take_while(|&k| axial_hz * (k as f32) < 11000.)
+                .map(|k| {
+                    let phase = if k % 2 == 0 { 1. } else { -1. };
+                    AxialMode::new(k as f32 * axial_hz, phase * 0.52 * YOUNG * area)
+                })
+                .collect(),
         }
     }
 
-    fn at_hammer(&self) -> (f32, f32) {
-        let (mut x, mut v) = (0., 0.);
-        for m in &self.modes {
-            for j in 0..4 {
-                x += m.displacement[j] * m.q[j];
-                v += m.contact[j] * m.v[j];
+    fn retune(&mut self) {
+        // Average squared slope over position and a cycle. q² + v²
+        // follows the energy envelope without an audio-rate pitch wobble.
+        let mut energy = [0.; 4];
+        for (m, base) in self.modes.iter().zip(&self.stretch) {
+            for (i, e) in energy.iter_mut().enumerate() {
+                *e += (m.q[i] * m.q[i] + m.v[i] * m.v[i]) * base.slope[i];
             }
         }
-        (x, v)
+        // First-order fractional pitch shift ΔT/(2T). Softly bound the
+        // approximation during extreme retriggers, without a discontinuity
+        // in pitch slope at the loud end of the normal playing range.
+        let raw = self.stretch_gain * energy.iter().sum::<f32>();
+        let delta = raw / (1. + (raw / 0.006).powi(2)).sqrt();
+        for (m, base) in self.modes.iter_mut().zip(&self.stretch) {
+            for j in 0..4 {
+                let angle = base.sensitivity[j] * delta;
+                let cos = 1. - 0.5 * angle * angle;
+                m.cos[j] = base.cos[j] * cos - base.sin[j] * angle;
+                m.sin[j] = base.sin[j] * cos + base.cos[j] * angle;
+            }
+        }
+    }
+
+    fn extension_force(&mut self) -> f32 {
+        // Half the squared slope projected onto cos(k*pi*x/L). The
+        // product of two cosines contributes at their sum and difference.
+        // Four neighboring differences in parallel. Sum-index terms
+        // for k <= 4 involve only the first three slopes.
+        let mut prev = [0_f32; 4];
+        // The spatial mean adds EA/4 times the squared slope
+        // amplitudes, even above the last audible longitudinal mode.
+        let mut mean_square = 0.;
+        let mut pairs = [0_f32; 4];
+        for (m, coeff) in self.modes.iter().zip(&self.slopes) {
+            for (&q, c) in m.q.iter().zip(coeff) {
+                let x = q * c;
+                mean_square += x * x;
+                for j in 0..4 {
+                    pairs[j] += prev[j] * x;
+                }
+                prev = [x, prev[0], prev[1], prev[2]];
+            }
+        }
+        let slope = |j: usize| self.modes[0].q[j] * self.slopes[0][j];
+        let (a, b, c) = (slope(0), slope(1), slope(2));
+        pairs[1] += 0.5 * a * a;
+        pairs[2] += a * b;
+        pairs[3] += a * c + 0.5 * b * b;
+        self.axial_gain * mean_square
+            + self
+                .longitudinal
+                .iter_mut()
+                .zip(pairs)
+                .map(|(mode, pair)| mode.step(0.5 * pair))
+                .sum::<f32>()
+    }
+
+    // Freeze the area at the preceding compression for one audio frame.
+    // The impulse in advance(), contact work and the compliance calculation
+    // must all use this same projection, even during partial separation.
+    fn at_hammer(&mut self, area: f32) -> (f32, f32, f32) {
+        let (mut x, mut v, mut mass_sum) = (0., 0., 0.);
+        for (m, shape) in self.modes.iter_mut().zip(&self.patches) {
+            for j in 0..4 {
+                let weight = shape.surface[j] + area * shape.widening[j];
+                m.contact[j] = weight;
+                x += weight * m.inverse_omega[j] * m.q[j];
+                v += weight * m.v[j];
+                mass_sum += weight * weight;
+            }
+        }
+        (x, v, mass_sum * self.inv_mass)
     }
 
     #[inline]
     fn advance<const HIT: bool>(
         &mut self,
-        velocity: f32,
-        damping: f32,
+        ends: [f32; 3],
+        contact_loss: f32,
         impulse: f32,
         full: bool,
-    ) -> f32 {
+    ) -> [f32; 4] {
+        let [velocity, frame, side] = ends;
+        if full {
+            if self.tension_phase == 0 {
+                self.retune();
+            }
+            self.tension_phase = (self.tension_phase + 1) % 16;
+        }
         let back = velocity * self.inv_mass * DT;
+        // A front-end displacement reverses the sign for even
+        // partials, just as in the bearing reaction below.
+        let front = frame * self.inv_mass * DT;
+        let motion = [back + front, back - front, back + front, back - front];
         let dv = impulse * self.inv_mass;
-        let mut force = [0.; 4];
-        let len = if full { self.modes.len() } else { 1 };
-        for m in &mut self.modes[..len] {
+        let step = |m: &mut Modes, motion: [f32; 4], force: &mut [f32; 4]| {
             for (j, f) in force.iter_mut().enumerate() {
-                let q = m.q[j] - back * m.port[j];
+                let q = m.q[j] - motion[j] * m.port[j];
                 let v = if HIT {
                     m.v[j] + dv * m.contact[j]
                 } else {
                     m.v[j]
                 };
+                let damping = 1. - contact_loss * m.felt_loss[j];
                 m.q[j] = damping * (m.cos[j] * q + m.sin[j] * v);
                 m.v[j] = damping * (m.cos[j] * v - m.sin[j] * q);
                 *f += m.port[j] * m.q[j];
             }
+        };
+        let mut force = [0.; 4];
+        let mut lateral = [0.; 4];
+        // The bridge moves most easily normal to the board. Project a
+        // fraction of that motion onto the second polarization and return
+        // its force with the same factor. Shear has its own response.
+        if full {
+            let (vertical, horizontal) = self.modes.split_at_mut(self.vertical_groups);
+            for m in vertical {
+                step(m, motion, &mut force);
+            }
+            let slide = side * self.inv_mass * DT;
+            let cross = motion.map(|x| self.tilt * x + slide);
+            for m in horizontal {
+                step(m, cross, &mut lateral);
+            }
+            for j in 0..4 {
+                force[j] += self.tilt * lateral[j];
+            }
+        } else {
+            // Unstruck open wires keep up to twelve vertical modes.
+            let count = self.vertical_groups.min(3);
+            for m in &mut self.modes[..count] {
+                step(m, motion, &mut force);
+            }
         }
-        let mut total = force.iter().sum::<f32>();
-        for j in 0..4 {
-            total += self.axial[j] * self.modes[0].q[j].powi(2);
-        }
-        total
+        let bearing = (force[0] + force[2]) - (force[1] + force[3]);
+        let tension = if full { self.extension_force() } else { 0. };
+        [force.iter().sum(), bearing, tension, lateral.iter().sum()]
     }
 
     fn clear(&mut self) {
+        self.tension_phase = 0;
+        for (m, b) in self.modes.iter_mut().zip(&self.stretch) {
+            m.cos = b.cos;
+            m.sin = b.sin;
+        }
+        for mode in &mut self.longitudinal {
+            mode.strain = 0.;
+            mode.velocity = 0.;
+        }
         for m in &mut self.modes {
             m.q = [0.; 4];
             m.v = [0.; 4];
@@ -309,6 +668,41 @@ impl Wire {
     }
 }
 
+// Bending at the crown, relative to the freely moving hammer.
+// As in the wire modes q = omega * displacement. inv_mass includes
+// the participation of the hammer head in each bending mode.
+#[derive(Default)]
+struct Bend {
+    q: f32,
+    v: f32,
+    omega: f32,
+    inv_mass: f32,
+    cos: f32,
+    sin: f32,
+}
+impl Bend {
+    fn new(hz: f32, inv_mass: f32, loss: f32) -> Self {
+        let omega = TAU * hz;
+        let (s, c) = (omega * DT).sin_cos();
+        let decay = (-loss * DT).exp();
+        Self {
+            q: 0.,
+            v: 0.,
+            omega,
+            inv_mass,
+            cos: c * decay,
+            sin: s * decay,
+        }
+    }
+
+    fn step(&mut self, impulse: f32) -> f32 {
+        let v = self.v - self.inv_mass * impulse;
+        let q = self.q;
+        self.q = self.cos * q + self.sin * v;
+        self.v = self.cos * v - self.sin * q;
+        self.omega * self.q
+    }
+}
 #[derive(Default)]
 struct Action {
     hammer_x: f32,
@@ -316,70 +710,282 @@ struct Action {
     felt_energy: f32,
     travel: f32,
     active: bool,
+    stress: [f32; 3],
+    contact_area: [f32; 3],
+    pad_load: f32,
+    checked: bool,
+    jack: f32,
+    catch_speed: f32,
+    catch_load: f32,
+    finger_speed: f32,
+    finger_load: f32,
+    stop: f32,
+    stop_rate: f32,
     impact: f32,
+    shank: f32,
+    bending: [Bend; 2],
     key_x: f32,
     key_speed: f32,
     shifted: bool,
 }
 
-// Lowest common mode of the three short, undamped wire tails behind a
-// treble bridge pin. This end is excited only by bridge motion. Its length
-// and losses are estimates, not a measured CFX termination map.
+impl Action {
+    fn ready(hammer_g: f32) -> Self {
+        let inv_mass = 1000. / hammer_g;
+        let pitch = (9. / hammer_g).sqrt();
+        Self {
+            bending: [
+                Bend::new(250. * pitch, 0.078 * inv_mass, 77.),
+                Bend::new(650. * pitch, 0.042 * inv_mass, 128.),
+            ],
+            hammer_x: -0.046,
+            jack: 1.,
+            ..Self::default()
+        }
+    }
+
+    fn launch(&mut self, speed: f32, soft: bool) {
+        // MIDI observes a blow near let-off. Infer its last portion from
+        // the available return stroke. The repetition lever leaves the
+        // hammer higher and the key less room to accelerate to the stop.
+        let raised = ((self.hammer_x + 0.046) / 0.031).clamp(0., 1.);
+        let drive = (speed / 5.).min(1.);
+        let remaining = (0.00085 + speed * 0.00275 * drive.powi(2)) * (1. - 0.22 * raised);
+        // Some controllers send the next strike without an intervening
+        // key-up. Allow the jack to finish resetting instead of losing it.
+        self.travel = remaining + speed * (1. - self.jack) * 0.00075;
+        self.key_x = (0.0091 - 0.00245 * (1. - drive).powi(2)).max(self.key_x.min(0.0091));
+        self.key_speed = speed * (0.18 - 0.017 * raised);
+        self.speed = if soft { speed * 0.79 } else { speed };
+        self.hammer_x = -0.00145;
+        self.active = true;
+        self.checked = false;
+        self.jack = 0.;
+        self.shifted = soft;
+        self.felt_energy = 0.;
+        self.contact_area = [0.; 3];
+        // Retain the felt indentation, flexure and rail motion.
+    }
+
+    fn return_stroke(&mut self, hammer_g: f32) {
+        // The backcheck catches the returning hammer about 15 mm from
+        // the wires. Releasing the key frees it onto the repetition lever.
+        if self.key_x < 0.0092 {
+            self.checked = false;
+        }
+        if self.key_x < 0.007 && !self.checked {
+            self.jack += 0.012 * (1. - self.jack);
+        }
+        if self.checked || self.hammer_x <= -0.046 {
+            return;
+        }
+        let previous = self.hammer_x;
+        let lever = (-0.046 + 5.1 * self.key_x).min(-0.003);
+        let compression = lever - previous;
+        // Approximate the spring-loaded roller support. It can push up,
+        // never pull the hammer down with a falling key.
+        let mut reaction = 0.;
+        if compression > 0. {
+            let omega = 58. * (9. / hammer_g).sqrt();
+            reaction = (omega * (omega * compression - 0.82 * self.speed)).max(0.);
+        }
+        self.speed += (reaction - 9.81) * DT;
+        self.hammer_x += self.speed * DT;
+        self.checked = previous > -0.015 && self.hammer_x <= -0.015 && self.key_x >= 0.0092;
+        if self.checked || self.hammer_x <= -0.046 {
+            self.hammer_x = if self.checked { -0.015 } else { -0.046 };
+            self.catch_speed += self.speed * hammer_g * 0.01;
+            self.speed = 0.;
+        } else if self.hammer_x > -0.003 && self.speed > 0. {
+            // Drop screw limits the rebound of the repetition lever.
+            self.hammer_x = -0.003;
+            self.speed = 0.;
+        }
+    }
+}
+
+// The dense underfelt deflects under the *sum* of all wire loads. Each
+// groove on the face has its own compression and viscoelastic memory.
+// Distances below are in mm, pressures integrated over the patch in N.
+#[derive(Default, Clone, Copy)]
+struct Contact {
+    gap: f32,
+    speed: f32,
+    inv_mass: f32,
+    compression: f32,
+    force: f32,
+    slope: f32,
+    intercept: f32,
+}
+
+struct Felt {
+    nap: f32,
+    surface: f32,
+    cubic: f32,
+    quartic: f32,
+    depth: f32,
+    inner: f32,
+}
+
+impl Felt {
+    fn load(&self, x: f32) -> (f32, f32) {
+        let nap = x / (x + self.nap);
+        let deep = (x - self.depth).max(0.);
+        let force = self.surface * x * nap
+            + x.powi(3) * (self.cubic + x * self.quartic)
+            + self.inner * deep.powi(3);
+        let slope = self.surface * nap * (2. - nap)
+            + x * x * (3. * self.cubic + 4. * x * self.quartic)
+            + 3. * self.inner * deep * deep;
+        (force, slope)
+    }
+
+    // Solve x_i + c_i F_i(x_i) + h sum(F_j) = gap_i. The shared term
+    // includes both hammer motion and the lower pad. Eliminating each
+    // local compliance leaves one scalar equation per Newton step.
+    fn solve(&self, contacts: &mut [Contact], stress: &[f32; 3], shared: f32) {
+        if !contacts.iter().any(|c| c.gap > 0.) {
+            return;
+        }
+        for _ in 0..8 {
+            let mut sum = 0.;
+            let mut slope_sum = 0.;
+            for (i, c) in contacts.iter_mut().enumerate() {
+                if c.gap <= 0. {
+                    continue;
+                }
+                let (force, slope) = self.load(c.compression);
+                let inv = (1. + 250. * DT * DT * c.inv_mass * slope).recip();
+                c.intercept =
+                    ((force - 0.359 * stress[i]) + slope * (c.gap - c.compression)).max(0.) * inv;
+                c.slope = if c.intercept > 0. { slope * inv } else { 0. };
+                sum += c.intercept;
+                slope_sum += c.slope;
+            }
+            // Contacts may open as the common backing yields. Removing
+            // a negative force can only increase that displacement.
+            let mut shift = shared * sum / (1. + shared * slope_sum);
+            for _ in 1..contacts.len() {
+                let mut changed = false;
+                for c in contacts.iter_mut() {
+                    if c.intercept < shift * c.slope {
+                        sum -= c.intercept;
+                        slope_sum -= c.slope;
+                        c.intercept = 0.;
+                        c.slope = 0.;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+                shift = shared * sum / (1. + shared * slope_sum);
+            }
+            let mut change = 0_f32;
+            for c in contacts.iter_mut() {
+                c.force = (c.intercept - c.slope * shift).max(0.);
+                let next = (c.gap - shift - 250. * DT * DT * c.inv_mass * c.force).max(0.);
+                change = change.max((next - c.compression).abs());
+                c.compression = next;
+            }
+            if change < 1e-6 {
+                break;
+            }
+        }
+    }
+}
+
+// The short strings outside the speaking length move at one end.
+// Four lanes hold their stiff-string partials. Above the acoustic
+// bandwidth the lane remains zero, including its coupling coefficient.
 #[derive(Default)]
 struct Duplex {
-    q: f32,
-    v: f32,
-    c: f32,
-    s: f32,
-    port: f32,
-    drive: f32,
+    q: [f32; 4],
+    v: [f32; 4],
+    c: [f32; 4],
+    s: [f32; 4],
+    port: [f32; 4],
+    drive: [f32; 4],
 }
 
 impl Duplex {
-    fn new(note: u8, scale: &Scale) -> Self {
+    fn new(note: u8, scale: &Scale, offset: f32, front: bool) -> Self {
         let divisor = match note {
-            ..=61 => return Self::default(),
             62..=72 => 5.,
             73..=83 => 4.,
             84..=95 => 3.,
             _ => 2.,
         };
-        let length = scale.length / divisor;
+        let length = if front {
+            curve(note, &[(62, 0.068), (78, 0.059), (90, 0.046), (108, 0.035)])
+        } else {
+            scale.length / divisor
+        } * (-offset / 1200.).exp2();
+        let divisor = scale.length / length;
         let b = scale.inharmonicity();
         let speed = 2. * scale.hz * scale.length / (1. + b).sqrt();
-        let dispersion = (1. + b * divisor * divisor).sqrt();
-        let hz = speed * dispersion / (2. * length);
-        let mass = 1.5 * length * scale.tension / speed.powi(2);
-        let port = 3. * scale.tension / (speed * dispersion);
-        let (s, c) = (TAU * hz * DT).sin_cos();
-        let decay = (-(8. + 0.003 * hz) * DT).exp();
-        Self {
-            q: 0.,
-            v: 0.,
-            s: s * decay,
-            c: c * decay,
-            port,
-            drive: port * DT / mass,
+        let mass = 0.5 * length * scale.tension / speed.powi(2);
+        let mut end = Self::default();
+        for i in 0..4 {
+            let n = (i + 1) as f32;
+            let dispersion = (1. + b * (n * divisor).powi(2)).sqrt();
+            let hz = speed * n * dispersion / (2. * length);
+            if hz > 15_000. {
+                break;
+            }
+            let port = scale.tension / (speed * dispersion);
+            let (s, c) = (TAU * hz * DT).sin_cos();
+            // More loss over the wooden bridge than the metal capo.
+            let loss = if front {
+                3.7 + 0.0012 * hz
+            } else {
+                5.1 + 0.0016 * hz
+            };
+            let decay = (-(loss + 1.4 * (n - 1.).powi(2)) * DT).exp();
+            end.s[i] = s * decay;
+            end.c[i] = c * decay;
+            end.port[i] = port;
+            end.drive[i] = port * DT / mass;
         }
+        end
     }
     fn step(&mut self, speed: f32) -> f32 {
-        let q = self.q - self.drive * speed;
-        self.q = self.c * q + self.s * self.v;
-        self.v = self.c * self.v - self.s * q;
-        self.port * self.q
+        let mut force = [0.; 4];
+        for (i, out) in force.iter_mut().enumerate() {
+            let q = self.q[i] - self.drive[i] * speed;
+            self.q[i] = self.c[i] * q + self.s[i] * self.v[i];
+            self.v[i] = self.c[i] * self.v[i] - self.s[i] * q;
+            *out = self.port[i] * self.q[i];
+        }
+        force.iter().sum()
     }
 }
 
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct Loads {
+    pub bridge: f32,
+    pub bearing: f32,
+    pub lateral: f32,
+    pub tension: f32,
+    pub action: f32,
+}
+
 pub(super) struct Course {
-    duplex: Duplex,
+    pin_mobility: f32,
+    pin_velocity: f32,
+    duplex: Vec<[Duplex; 2]>,
+    capo_velocity: f32,
+    capo_mobility: f32,
     wires: Vec<Wire>,
     scale: Scale,
     action: Action,
     pub held: bool,
     pub captured: bool,
+    pub bridge: crate::acoustics::Contact,
     pub weights: [f32; 2],
+    pub front_weights: [f32; 2],
     undamped: bool,
-    damper: f32,
+    damper: Damper,
     mute: f32,
     full: bool,
     quiet_steps: u32,
@@ -389,22 +995,82 @@ impl Course {
     fn new(note: u8, scale: Scale) -> Self {
         let spread = curve(
             note,
-            &[(21, 1.0), (51, 0.60), (69, 0.4), (93, 0.27), (108, 0.19)],
+            &[(21, 0.21), (51, 0.48), (69, 0.51), (93, 0.48), (108, 0.32)],
         ) * (1. + 0.13 * (note as f32 * 4.1).sin());
-        // Limit the beat rate between the outer two wires in the high treble.
-        let spread = spread.min(205. / scale.hz);
+        // Stagger beat rates so high notes do not all cancel at once.
+        // The bias moves the middle wire while preserving the mean pitch
+        // in cents and the distance between the outer two wires.
+        // Leave a close pair and a third wire slightly further away.
+        // Limit the beat rate of the outer strings (~0.08–0.12 Hz)
+        // rather than applying the same cents spread into the treble.
+        let spread = spread.min((86. + 21. * (note as f32 * 1.83).cos()) / scale.hz);
+        let bias = 0.51 + 0.095 * (note as f32 * 2.07).sin();
         let offsets: &[f32] = match scale.count {
             1 => &[0.],
             2 => &[-0.66, 0.66],
-            _ => &[-1., 0.09, 0.91],
+            _ => &[-1. - bias * 0.5, bias, 1. - bias * 0.5],
         };
         let wires = offsets
             .iter()
-            .map(|d| Wire::new(&scale, d * spread))
+            .enumerate()
+            .map(|(i, d)| {
+                // Slight differences in wire height under the felt crown.
+                let clearance = [0., 0.000023, 0.000013][i]
+                    * (scale.hammer_g / 9.).min(1.)
+                    * (1. + 0.28 * (note as f32 * 3.2).sin());
+                Wire::new(&scale, d * spread, clearance)
+            })
             .collect();
         let angle = 0.26 + 1.05 * (note - 21) as f32 / 87.;
+        let leverage = curve(
+            note,
+            &[
+                (21, 1.55),
+                (34, 1.36),
+                (48, 1.14),
+                (60, 0.95),
+                (72, 0.70),
+                (84, 0.425),
+                (93, 0.254),
+                (97, 0.19),
+                (108, 0.16),
+            ],
+        );
         Self {
-            duplex: Duplex::new(note, &scale),
+            pin_velocity: 0.,
+            pin_mobility: 0.92
+                * curve(
+                    note,
+                    &[
+                        (21, 0.00079),
+                        (40, 0.00051),
+                        (48, 0.00025),
+                        (60, 0.000105),
+                        (69, 0.000050),
+                        (78, 0.000042),
+                        (84, 0.000026),
+                        (96, 0.000013),
+                        (108, 0.000002),
+                    ],
+                ),
+            capo_velocity: 0.,
+            capo_mobility: 0.000010,
+            duplex: if note < 62 {
+                Vec::new()
+            } else {
+                // Fixed, slightly staggered lengths. The offsets in cents
+                // approximate variation across unisons and bridge pins.
+                let group = 37. + 29. * (note as f32 * 1.31).sin();
+                [-13., 0., 12.]
+                    .map(|offset| {
+                        [
+                            Duplex::new(note, &scale, group + offset, false),
+                            Duplex::new(note, &scale, -0.52 * group + 1.35 * offset, true),
+                        ]
+                    })
+                    .into()
+            },
+            damper: Damper::new(note, scale.count),
             wires,
             scale,
             action: Action::default(),
@@ -412,58 +1078,54 @@ impl Course {
             captured: false,
             // Approximate the fall in bridge mobility towards the stiff,
             // short treble end. The same lever maps force and return motion.
-            weights: [angle.cos(), angle.sin()].map(|w| {
-                w * curve(
-                    note,
-                    &[
-                        (21, 1.),
-                        (48, 1.),
-                        (60, 0.95),
-                        (72, 0.8),
-                        (84, 0.54),
-                        (96, 0.39),
-                        (108, 0.4),
-                    ],
-                )
-            }),
+            front_weights: [angle.cos(), angle.sin()]
+                .map(|w| w * curve(note, &[(21, 1.15), (64, 1.), (83, 0.67), (108, 0.37)])),
+            bridge: crate::acoustics::Contact::new(note, leverage),
+            weights: [angle.cos(), angle.sin()].map(|w| w * leverage),
             undamped: note >= 89,
-            damper: 1.,
-            mute: curve(note, &[(21, 23.), (45, 40.), (72, 67.), (88, 88.)]) * DT,
+            mute: curve(note, &[(21, 18.), (45, 32.), (72, 51.), (88, 58.)]) * DT,
             full: false,
             quiet_steps: 0,
         }
     }
 
     pub fn press(&mut self, velocity: u8, soft: bool) {
+        if !self.full {
+            self.action = Action::ready(self.scale.hammer_g);
+        }
         self.held = true;
         self.full = true;
         self.quiet_steps = 0;
-        let speed = 0.24 + 4.9 * (velocity as f32 / 127.).powf(1.55);
-        // Input arrives near escapement. Simulate the last fraction of key
-        // dip, not the whole stroke a MIDI player has already performed.
-        self.action = Action {
-            speed: if soft { speed * 0.79 } else { speed },
-            hammer_x: -0.00145,
-            travel: 0.00085,
-            key_x: 0.0091,
-            key_speed: speed * 0.18,
-            active: true,
-            shifted: soft,
-            ..Default::default()
-        };
-        self.damper = 0.;
+        let u = velocity as f32 / 127.;
+        // Leave room above a strong accent for the fastest strokes.
+        // Blend continuously across the change in hammer mass.
+        let bass = 0.24 + 4.9 * u.powf(1.55) + 0.88 * u.powi(5);
+        let treble = 0.24 + 3.6 * u.powf(1.62) + 2.94 * u.powf(5.8);
+        let speed = bass + self.scale.upper_weight * (treble - bass);
+        self.action.launch(speed, soft);
+        self.damper.raise();
     }
 
-    pub fn release(&mut self) {
+    pub fn release(&mut self, velocity: u8) {
         if self.held {
             self.held = false;
-            self.action.key_speed = -0.23;
+            // Approximate the finger's restraint during key return. A
+            // neutral release takes ~43 ms to cover the full 10 mm dip.
+            self.action.key_speed = -(0.09 + 0.14 * (velocity as f32 / 64.).powi(2));
         }
     }
 
+    pub fn settle_damper(&mut self, pedal: f32) {
+        self.damper.settle(pedal);
+    }
+
     pub fn clear(&mut self) {
-        self.duplex.q = 0.;
-        self.duplex.v = 0.;
+        self.pin_velocity = 0.;
+        self.capo_velocity = 0.;
+        for end in self.duplex.iter_mut().flatten() {
+            end.q = [0.; 4];
+            end.v = [0.; 4];
+        }
         self.damp();
     }
 
@@ -475,7 +1137,7 @@ impl Course {
         self.captured = false;
         self.action = Action::default();
         self.full = false;
-        self.damper = 1.;
+        self.damper.settle(0.);
         self.quiet_steps = 0;
     }
 
@@ -485,38 +1147,51 @@ impl Course {
         let mut impulses = [0.; 3];
         let (mut work, mut kinetic) = (0., 0.);
         let a = &mut self.action;
-        let inv_h = 1000. / self.scale.hammer_g;
+        let rigid = 1000. / self.scale.hammer_g;
+        let mut inv_h = rigid;
+        let mut tip = a.hammer_x;
+        let mut speed = a.speed;
+        for mode in &a.bending {
+            inv_h += mode.inv_mass;
+            tip += mode.q / mode.omega;
+            speed += mode.v;
+        }
         let count = self.scale.count;
-        let stiffness =
-            self.scale.stiffness / count as f32 * felt * if a.shifted { 0.69 } else { 1. };
-        for (i, wire) in self.wires.iter().enumerate() {
-            if a.shifted && count > 1 && i == count - 1 {
-                continue;
-            }
-            let (x, v) = wire.at_hammer();
-            let relative = a.speed - v;
-            let gap = (a.hammer_x - x + relative * DT * 0.5) * 1000.;
-            if gap <= 0. {
-                continue;
-            }
-            // Viscoelastic loss: unloading exerts less force than loading.
-            let loading = (1. + 0.075 * relative).clamp(0.55, 1.55);
-            let k = stiffness * loading;
-            let linear = self.scale.surface * loading * (0.76 + 0.24 * felt.sqrt()) / count as f32;
-            let compliance = count as f32 / 3000.
-                + 250. * DT * DT * (wire.contact_inv_mass + inv_h * count as f32);
-            let mut compression =
-                (gap / (1. + compliance * linear)).min((gap / (compliance * k)).cbrt());
-            for _ in 0..4 {
-                let slope = compliance * k * compression * compression;
-                compression =
-                    (gap + 2. * slope * compression) / (1. + compliance * linear + 3. * slope);
-            }
-            // Bound roundoff in the solve by the available deflection.
-            impulses[i] =
-                DT * (linear * compression + k * compression.powi(3)).min(gap / compliance);
-            work += impulses[i] * relative;
-            kinetic += 0.5 * wire.contact_inv_mass * impulses[i].powi(2);
+        let share = (felt / count as f32) * if a.shifted { 0.69 } else { 1. };
+        let face = Felt {
+            nap: 0.055 * (self.scale.hammer_g / 9.).powi(2),
+            surface: self.scale.surface * (0.76 + 0.24 * felt.sqrt()) / count as f32,
+            cubic: self.scale.stiffness * share,
+            quartic: self.scale.hardening * share,
+            inner: self.scale.inner_stiffness * share,
+            depth: self.scale.felt_depth,
+        };
+        let mut contacts = [Contact::default(); 3];
+        let struck = count - usize::from(a.shifted && count > 1);
+        // The pad has an instantaneous compliance and a slower creep
+        // component. The latter retains a small indentation on rebound.
+        let shared = 0.78 / 3000. + 250. * DT * DT * inv_h;
+        for (i, wire) in self.wires[..struck].iter_mut().enumerate() {
+            let (x, v, inv_mass) = wire.at_hammer(a.contact_area[i]);
+            let relative = speed - v;
+            let gap = (tip - x - wire.clearance + relative * DT * 0.5) * 1000.
+                - 0.22 * a.pad_load / 3000.;
+            contacts[i] = Contact {
+                speed: relative,
+                inv_mass,
+                gap,
+                compression: gap.max(0.),
+                ..Default::default()
+            };
+        }
+        face.solve(&mut contacts[..struck], &a.stress, shared);
+        for (i, c) in contacts.iter().enumerate() {
+            let (elastic, _) = face.load(c.compression);
+            a.stress[i] += self.scale.relaxation * (elastic - a.stress[i]);
+            a.contact_area[i] = (c.compression / (face.depth * 1.5)).min(1.);
+            impulses[i] = DT * c.force;
+            work += impulses[i] * c.speed;
+            kinetic += 0.5 * c.inv_mass * impulses[i].powi(2);
         }
         let total = impulses.iter().sum::<f32>();
         kinetic += 0.5 * inv_h * total * total;
@@ -536,83 +1211,369 @@ impl Course {
         } else {
             a.felt_energy += work - kinetic;
         }
+        let accepted = impulses.iter().sum::<f32>();
+        a.pad_load += 0.090 * (accepted / DT - a.pad_load);
         let prev = a.speed;
-        a.speed -= inv_h * impulses.iter().sum::<f32>() + 9.81 * DT;
+        a.speed -= rigid * accepted + 9.81 * DT;
         a.hammer_x += 0.5 * (a.speed + prev) * DT;
         if a.hammer_x < -0.002 && a.speed < 0. {
-            a.active = false; // caught by backcheck
+            a.active = false; // hand off to the roller and backcheck
         }
         impulses
     }
 
-    pub fn step(&mut self, bridge: f32, pedals: Pedals, felt: f32) -> (f32, f32) {
-        let tail = self.duplex.step(bridge);
-        let lift = if self.held || self.captured || self.undamped {
-            1.
-        } else {
-            pedals.sustain
-        };
-        if !self.full && lift <= 0. && self.damper == 1. {
-            return (tail, 0.);
+    pub fn step(&mut self, ends: [f32; 3], pedal: f32, felt: f32) -> Loads {
+        let [bridge, frame, side] = ends;
+        // All wires in this unison and its duplex share a local load
+        // in addition to motion at their position on the two bridges.
+        let bridge = bridge + self.pin_velocity;
+        let frame = frame + self.capo_velocity;
+        let mut tail = 0.;
+        let mut cap = 0.;
+        for [rear, front] in &mut self.duplex {
+            tail += rear.step(bridge);
+            cap += front.step(frame);
         }
-        let target = (1. - lift).powi(3);
-        self.damper += (target - self.damper) * 0.004;
-        let damping = 1. - self.mute * self.damper;
-        // Stop traversing the entire spectrum once a closed damper has
-        // attenuated it by at least 100 dB. Open idle courses retain their
-        // first four partials for sympathetic motion.
-        if target > 0.97 {
-            self.quiet_steps += 1;
-            if self.quiet_steps as f32 * self.mute > 13. {
-                self.damp();
-                return (tail, 0.);
+        self.capo_velocity = self.capo_mobility * cap;
+        self.pin_velocity = tail * self.pin_mobility;
+        let loss = if self.held || self.captured || self.undamped {
+            [0.; 3]
+        } else {
+            let key_lift = ((self.action.key_x - 0.0035) / 0.004).clamp(0., 1.);
+            let idle = || Loads {
+                bridge: tail,
+                bearing: cap,
+                ..Loads::default()
+            };
+            let lift = pedal.max(key_lift);
+            let Some(load) = self.damper.step(lift, &mut self.wires, self.full) else {
+                return idle();
+            };
+            // Retire only fully seated dampers after at least 100 dB of
+            // distributed loss, leaving a half-pedaled free tail intact.
+            if self.damper.can_rest(lift) && load[..self.wires.len()].iter().all(|&x| x > 0.97) {
+                self.quiet_steps += 1;
+                if self.quiet_steps as f32 * self.mute > 21. {
+                    self.damp();
+                    return idle();
+                }
+            } else {
+                self.quiet_steps = 0;
             }
-        } else {
-            self.quiet_steps = 0;
-        }
+            load.map(|x| x * self.mute)
+        };
 
         let a = &mut self.action;
         if a.key_speed != 0. {
             a.key_x += a.key_speed * DT;
             if a.key_x >= 0.010 || a.key_x <= 0. {
                 a.key_x = a.key_x.clamp(0., 0.01);
-                a.impact += a.key_speed;
+                // Key momentum enters a cushioned stop. Returning
+                // keys hit a softer rest with a shorter effective lever.
+                a.stop_rate = 0.048 + 0.065 * a.key_speed.max(0.).powi(2);
+                if a.key_speed < 0. {
+                    a.stop += 0.25 * a.key_speed;
+                } else {
+                    // The key stops against the punching before the
+                    // compliant fingertip has shed its momentum.
+                    a.stop += 0.82 * a.key_speed;
+                    a.finger_speed += 0.18 * a.key_speed;
+                }
                 a.key_speed = 0.;
             }
         }
-        let mut knock = a.impact * if a.impact < 0. { 0.25 } else { 1. };
-        a.impact *= 0.92;
-        if a.travel > 0. {
-            a.travel -= a.speed * DT;
-            if a.travel <= 0. {
-                // Never insert a new hammer inside an already vibrating
-                // wire. On a restrike the excursion can exceed let-off.
-                for wire in &self.wires {
-                    a.hammer_x = a.hammer_x.min(wire.at_hammer().0);
+        // Two equal poles give the felt stop a finite rise and decay.
+        let transfer = 0.018 * a.finger_speed;
+        a.finger_speed -= transfer;
+        a.finger_load += transfer - 0.018 * a.finger_load;
+        a.stop += 0.018 * a.finger_load;
+        let transfer = a.stop_rate * a.stop;
+        a.stop -= transfer;
+        a.impact += transfer - a.stop_rate * a.impact;
+        if self.full && (!a.active || a.travel > 0.) {
+            // Recover even when the hammer is out of reach of the wire.
+            a.pad_load *= 0.91;
+            for stress in &mut a.stress {
+                *stress *= 1. - self.scale.relaxation;
+            }
+            if !a.active {
+                a.return_stroke(self.scale.hammer_g);
+            } else {
+                a.travel -= a.speed * DT;
+                if a.travel <= 0. {
+                    // Do not preload the crown on an already moving wire.
+                    let flex = a.bending.iter().map(|b| b.q / b.omega).sum::<f32>();
+                    for wire in &mut self.wires {
+                        a.hammer_x = a.hammer_x.min(wire.at_hammer(0.).0 - flex);
+                    }
                 }
             }
         }
-        let mut force = 0.;
+        let transfer = 0.036 * a.catch_speed;
+        a.catch_speed -= transfer;
+        a.catch_load += transfer - 0.036 * a.catch_load;
+        let ends = [bridge, frame, side];
+        let mut loads = Loads::default();
+        let mut collect = |[end, front, axial, cross]: [f32; 4]| {
+            loads.bridge += end;
+            loads.bearing += front;
+            loads.tension += axial;
+            loads.lateral += cross;
+        };
+        let mut impulse = 0.;
         if a.active && a.travel <= 0. {
             let impulses = self.strike(felt);
-            // The rapid reaction through the hammer and action also drives
-            // the case. Short high-string pulses excite its higher modes.
-            knock += 0.027 * impulses.iter().sum::<f32>() / DT;
-            for (i, wire) in self.wires.iter_mut().enumerate() {
-                force += wire.advance::<true>(bridge, damping, impulses[i], true);
+            impulse = impulses.iter().sum();
+            for ((wire, hit), loss) in self.wires.iter_mut().zip(impulses).zip(loss) {
+                collect(wire.advance::<true>(ends, loss, hit, true));
             }
         } else {
-            for wire in &mut self.wires {
-                force += wire.advance::<false>(bridge, damping, 0., self.full);
+            for (wire, loss) in self.wires.iter_mut().zip(loss) {
+                collect(wire.advance::<false>(ends, loss, 0., self.full));
             }
         }
-        (force + tail, knock)
+        // The same impulse used in the contact work bound drives both
+        // bending modes. Their restoring accelerations also excite the rail.
+        let a = &mut self.action;
+        let mut flex = 0.;
+        if self.full {
+            let [low, high] = a.bending.each_mut().map(|mode| mode.step(impulse));
+            flex = (low - 0.7 * high) * self.scale.hammer_g * 0.001;
+        }
+        let reaction = impulse / DT;
+        a.shank += 0.13 * (reaction - a.shank);
+        self.pin_velocity += loads.bridge * self.pin_mobility;
+        self.capo_velocity += self.capo_mobility * loads.bearing;
+        loads.bridge += tail;
+        loads.bearing += cap;
+        loads.action = 2.18 * a.impact * (a.stop_rate / 0.053)
+            + 0.013 * a.shank
+            + 0.039 * flex
+            + 1.25 * a.catch_load;
+        loads
+    }
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::{Contact, DT, Felt, keyboard};
+    use crate::LOW;
+
+    #[test]
+    fn shared_pad_redistributes_load_and_cannot_pull_a_wire() {
+        let felt = Felt {
+            nap: 0.05,
+            surface: 12.,
+            cubic: 120.,
+            quartic: 700.,
+            depth: 0.28,
+            inner: 19000.,
+        };
+        let shared = 0.0003;
+        let make = |gap| Contact {
+            gap,
+            inv_mass: 550.,
+            compression: gap,
+            ..Contact::default()
+        };
+        let mut single = [make(0.5)];
+        let mut group = [make(0.5), make(0.4), make(0.01)];
+        felt.solve(&mut single, &[0.; 3], shared);
+        felt.solve(&mut group, &[0.; 3], shared);
+        assert!(group[0].force < single[0].force);
+        assert!(group[1].force > 0.);
+        assert_eq!(group[2].force, 0.);
+        let pad = shared * group.iter().map(|c| c.force).sum::<f32>();
+        for c in group {
+            let deflection = 250. * DT * DT * c.inv_mass * c.force;
+            assert!((c.compression - (c.gap - pad - deflection).max(0.)).abs() < 1e-6);
+            assert!((felt.load(c.compression).0 - c.force).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn a_hard_blow_widens_the_patch_and_changes_its_effective_mass() {
+        let mut keys = keyboard();
+        let key = &mut keys[(69 - LOW) as usize];
+        let [soft, hard] = [35, 120].map(|velocity| {
+            key.clear();
+            key.press(velocity, false);
+            let mut area = 0_f32;
+            for _ in 0..600 {
+                key.step([0.; 3], 0., 1.);
+                area = area.max(key.action.contact_area[0]);
+            }
+            area
+        });
+        assert!(hard > soft && soft > 0.);
+        let wire = &mut key.wires[0];
+        let narrow = wire.at_hammer(soft).2;
+        let wide = wire.at_hammer(hard).2;
+        assert!(wide < narrow);
+    }
+
+    #[test]
+    fn partial_return_rearms_the_jack_and_preserves_shank_motion() {
+        let mut keys = keyboard();
+        let key = &mut keys[(69 - LOW) as usize];
+        key.press(120, false);
+        let initial = key.action.travel;
+        for _ in 0..2400 {
+            key.step([0.; 3], 0., 1.);
+        }
+        assert!(key.action.checked);
+        assert_eq!(key.action.jack, 0.);
+        key.release(64);
+        for _ in 0..900 {
+            key.step([0.; 3], 0., 1.);
+        }
+        assert!(!key.action.checked);
+        assert!(key.action.jack > 0.9 && key.action.key_x > 0.);
+        let flex = key.action.bending[0].v;
+        assert_ne!(flex, 0.);
+        key.press(120, false);
+        assert_eq!(key.action.bending[0].v, flex);
+        assert!(key.action.travel < initial);
+        for _ in 0..2400 {
+            key.step([0.; 3], 0., 1.);
+        }
+        assert!(key.action.checked);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{LOW, Piano, RATE};
+
+    #[test]
+    fn tension_follows_energy_and_returns_to_nominal_pitch() {
+        let mut keys = super::keyboard();
+        let wire = &mut keys[7].wires[0];
+        let nominal = wire.modes[0].sin;
+        wire.modes[0].v[0] = 1.;
+        wire.retune();
+        let hard = wire.modes[0].sin[0];
+        wire.modes[0].v[0] = 0.5;
+        wire.retune();
+        let soft = wire.modes[0].sin[0];
+        assert!(hard > soft && soft > nominal[0]);
+        wire.clear();
+        assert_eq!(wire.modes[0].sin, nominal);
+    }
+
+    #[test]
+    fn contact_cannot_supply_more_energy_than_the_hammer() {
+        // Isolate the action and strings from all external work at the
+        // bridge. Include the actual potential energy as the hammer
+        // rebounds to the moving lever or the 15 mm backcheck.
+        for mut course in super::keyboard() {
+            course.pin_mobility = 0.;
+            course.capo_mobility = 0.;
+            for (velocity, felt) in [(20, 0.21), (80, 1.), (127, 2.4)] {
+                course.clear();
+                course.press(velocity, false);
+                let mass = course.scale.hammer_g * 0.001;
+                let start_x = course.action.hammer_x;
+                let initial = mass * 0.5 * course.action.speed.powi(2);
+                for frame in 0..1200 {
+                    course.step([0.; 3], 0., felt);
+                    if frame % 8 != 0 {
+                        continue;
+                    }
+                    let energy: f32 = course
+                        .wires
+                        .iter()
+                        .map(|wire| {
+                            wire.modes
+                                .iter()
+                                .map(|m| {
+                                    (0..4).map(|i| m.q[i].powi(2) + m.v[i].powi(2)).sum::<f32>()
+                                })
+                                .sum::<f32>()
+                                / (2. * wire.inv_mass)
+                        })
+                        .sum();
+                    let hammer = mass
+                        * (0.5 * course.action.speed.powi(2)
+                            + 9.81 * (course.action.hammer_x - start_x));
+                    let bending = course
+                        .action
+                        .bending
+                        .iter()
+                        .map(|b| (b.v * b.v + b.q * b.q) / (2. * b.inv_mass))
+                        .sum::<f32>();
+                    assert!(
+                        energy + hammer + bending <= initial * 1.0001,
+                        "{} Hz at {velocity}",
+                        course.scale.hz
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scale_and_end_reactions_are_consistent() {
+        let keys = super::keyboard();
+        assert_eq!(keys.iter().map(|c| c.wires.len()).sum::<usize>(), 243);
+        for c in &keys {
+            let scale = &c.scale;
+            let speed = 2. * scale.length * scale.hz / (1. + scale.inharmonicity()).sqrt();
+            let density = scale.tension / speed.powi(2);
+            let steel = 7860. * super::PI * (scale.core_mm * 0.0005).powi(2);
+            if scale.wound {
+                assert!(density > steel);
+            } else {
+                assert!((density / steel - 1.).abs() < 1e-5);
+            }
+        }
+        let mut wire = super::Wire::new(&keys[40].scale, 0., 0.);
+        for i in 0..4 {
+            wire.clear();
+            wire.modes[0].q[i] = 0.001;
+            let [bridge, bearing, _, _] = wire.advance::<false>([0.; 3], 0., 0., false);
+            assert_eq!(bridge.signum() == bearing.signum(), i % 2 == 0);
+        }
+    }
+
+    #[test]
+    fn short_segments_respond_to_their_own_end_even_with_the_damper_down() {
+        let mut keys = super::keyboard();
+        let key = &mut keys[(79 - LOW) as usize];
+        assert_eq!(key.duplex.len(), 3);
+        for side in 0..2 {
+            key.clear();
+            let mut speed = [0., 0.];
+            speed[side] = 0.001;
+            key.step([speed[0], speed[1], 0.], 0., 1.);
+            for segment in &key.duplex {
+                assert_ne!(segment[side].q[0], 0.);
+                assert_ne!(segment[side].q[1], 0.);
+                assert_eq!(segment[1 - side].q, [0.; 4]);
+            }
+            let load = key.step([0.; 3], 0., 1.);
+            assert_ne!([load.bridge, load.bearing][side], 0.);
+            key.clear();
+            assert_eq!(key.step([0.; 3], 0., 1.), super::Loads::default());
+        }
+    }
+
+    #[test]
+    fn adjacent_partials_excite_the_first_axial_mode() {
+        let mut keys = super::keyboard();
+        let wire = &mut keys[0].wires[0];
+        wire.modes[0].q[0] = 1.;
+        wire.extension_force();
+        assert_eq!(wire.longitudinal[0].velocity, 0.);
+        assert_ne!(wire.longitudinal[1].velocity, 0.);
+        wire.modes[0].q[1] = 1.;
+        wire.extension_force();
+        assert_ne!(wire.longitudinal[0].velocity, 0.);
+        wire.modes[0].q = [0.; 4];
+        assert_ne!(wire.extension_force(), 0.);
+        wire.clear();
+        assert_eq!(wire.extension_force(), 0.);
+    }
 
     #[test]
     fn octaves_follow_the_partial_pairs_and_reference_pitch() {

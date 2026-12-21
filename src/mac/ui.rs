@@ -2,7 +2,7 @@
 use super::canvas::{Align::*, Canvas, Font::*, mix};
 use super::window::{self, Event};
 use crate::input;
-use openps::{HIGH, LOW, Settings};
+use openps::{HIGH, LOW, Position, Settings};
 use std::f64::consts::PI;
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -12,6 +12,11 @@ const GOLD: u32 = 0xebc58b;
 const WHITE: u32 = 0xebeae5;
 const DIM: u32 = 0xa6a9a9;
 const EDGE: u32 = 0x383b3c;
+const POSITIONS: [(Position, &str); 3] = [
+    (Position::Player, "Player"),
+    (Position::Strings, "Strings"),
+    (Position::Hall, "Hall"),
+];
 const VELOCITY: u8 = 82;
 const CODES: [u16; 18] = [
     0, 13, 1, 14, 2, 3, 17, 5, 16, 4, 32, 38, 40, 31, 37, 35, 41, 39,
@@ -58,7 +63,10 @@ impl Layout {
         (self.w - 209., self.cy() - 101. + i as f64 * 101.)
     }
     fn lid(self) -> f64 {
-        self.cy() + 72.
+        self.cy() + 23.
+    }
+    fn pickup(self) -> f64 {
+        self.cy() + 120.
     }
     fn pedal(self, i: usize) -> (f64, f64) {
         let x = self.w * 0.5;
@@ -135,7 +143,7 @@ impl Ui {
     pub fn new() -> Self {
         Self {
             devices: Some(0),
-            settings: Settings::default(),
+            settings: crate::standalone_settings(),
             layout: Layout::new(1140., 690.),
             base: 60,
             velocity: VELOCITY,
@@ -344,6 +352,10 @@ impl Ui {
             self.settings.lid = ((x - 50.) / 75.).floor() as f32 * 0.5;
             super::set(self.settings);
         }
+        if (l.pickup()..l.pickup() + 34.).contains(&y) && (50.0..275.0).contains(&x) {
+            self.settings.position = POSITIONS[((x - 50.) / 75.) as usize].0;
+            super::set(self.settings);
+        }
         for i in 0..3 {
             let (dx, dy) = l.dial(i);
             if (x - dx).abs() < 42. && (y - dy).abs() < 42. {
@@ -449,10 +461,10 @@ impl Ui {
             self.settings.lid,
             &self.held,
         );
-        c.text("Y A M A H A", (51., cy - 109.), 13., Bold, Left, GOLD);
-        c.text("CFX", (46., cy - 35.), 82., Normal, Left, WHITE);
-        c.text("Concert Grand", (49., cy + 1.), 24., Normal, Left, WHITE);
-        c.text("Lid position", (51., cy + 57.), 14., Normal, Left, DIM);
+        c.text("Y A M A H A", (51., cy - 140.), 13., Bold, Left, GOLD);
+        c.text("CFX", (46., cy - 66.), 82., Normal, Left, WHITE);
+        c.text("Concert Grand", (49., cy - 30.), 24., Normal, Left, WHITE);
+        c.text("Lid position", (51., l.lid() - 13.), 14., Normal, Left, DIM);
         for (i, label) in ["Closed", "Half", "Open"].iter().enumerate() {
             let x = 50. + i as f64 * 75.;
             let y = l.lid();
@@ -481,6 +493,29 @@ impl Ui {
                 );
             }
             c.text(label, (x + 34.5, y + 43.), 13., Normal, Center, ink);
+        }
+        let y = l.pickup();
+        c.text("Listening position", (51., y - 13.), 14., Normal, Left, DIM);
+        for (i, (position, label)) in POSITIONS.into_iter().enumerate() {
+            let x = 50. + i as f64 * 75.;
+            let active = self.settings.position == position;
+            c.round(x, y, 69., 34., 6., if active { 0x9a805b } else { EDGE });
+            c.round(
+                x + 1.,
+                y + 1.,
+                67.,
+                32.,
+                5.,
+                if active { 0x332f28 } else { 0x212425 },
+            );
+            c.text(
+                label,
+                (x + 34.5, y + 22.),
+                13.,
+                Normal,
+                Center,
+                if active { GOLD } else { DIM },
+            );
         }
         for (i, title) in ["Hammer felt", "Room", "Key velocity"].iter().enumerate() {
             let (x, y) = l.dial(i);
@@ -665,13 +700,17 @@ impl Ui {
                 "Hold soft, sostenuto or sustain. Click to latch.",
             ),
             ("Dials", "Drag up or right to increase a value."),
+            (
+                "Listening position",
+                "Switch between bench, close mics and hall.",
+            ),
             ("MIDI curve", "Drag down for softer notes, up for louder."),
             ("Esc", "Silence all strings, pedals and room reflections."),
         ]
         .iter()
         .enumerate()
         {
-            let base = y + 83. + i as f64 * 32.;
+            let base = y + 80. + i as f64 * 29.;
             c.text(label, (x + 30., base), 14., Bold, Left, GOLD);
             c.text(detail, (x + 175., base), 14., Normal, Left, WHITE);
         }
@@ -762,6 +801,23 @@ fn dial(c: &Canvas, x: f64, y: f64, val: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn position_buttons_keep_the_lid_setting_at_every_size() {
+        for (width, height) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)] {
+            let mut ui = Ui::new();
+            ui.layout = Layout::new(width, height);
+            let l = ui.layout;
+            assert!(l.pickup() + 34. < l.strip() - 36.);
+            for (i, (position, _)) in POSITIONS.into_iter().enumerate().rev() {
+                let x = 84.5 + i as f64 * 75.;
+                ui.handle(Event::Down(x * l.scale, (l.pickup() + 17.) * l.scale));
+                assert_eq!(ui.settings.position, position);
+                assert_eq!(ui.settings.lid, 1.);
+                assert!(ui.drag == Drag::None);
+            }
+        }
+    }
+
     #[test]
     fn all_keys_have_distinct_click_targets_at_each_size() {
         for (width, height) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)] {

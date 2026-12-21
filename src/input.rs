@@ -4,7 +4,7 @@
 
 use openps::{HIGH, LOW, Piano};
 use std::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicU8, AtomicU16, AtomicU32, AtomicUsize, Ordering::*,
+    AtomicBool, AtomicI8, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::*,
 };
 
 // A message is [source bit, command, note/controller, value]. Zero represents
@@ -12,6 +12,7 @@ use std::sync::atomic::{
 const KEY: u8 = 1;
 const MOUSE: u8 = 2;
 const MIDI: u8 = 4;
+const NOTE_OFF: u8 = 0x80;
 const NOTE: u8 = 0x90;
 const CC: u8 = 0xb0;
 const PANIC: [u8; 4] = [MIDI, CC, 120, 0];
@@ -19,6 +20,7 @@ const CAPACITY: usize = 512;
 
 struct Queue {
     slots: [AtomicU32; CAPACITY],
+    timestamps: [AtomicU64; CAPACITY],
     read: AtomicUsize,
     write: AtomicUsize,
     overflow: AtomicBool,
@@ -28,6 +30,7 @@ impl Queue {
     const fn new() -> Self {
         Self {
             slots: [const { AtomicU32::new(0) }; CAPACITY],
+            timestamps: [const { AtomicU64::new(0) }; CAPACITY],
             read: AtomicUsize::new(0),
             write: AtomicUsize::new(0),
             overflow: AtomicBool::new(false),
@@ -35,6 +38,10 @@ impl Queue {
     }
 
     fn push(&self, message: [u8; 4]) {
+        self.push_at(message, 0);
+    }
+
+    fn push_at(&self, message: [u8; 4], timestamp: u64) {
         // Reserve a unique position before publishing the payload. Bound
         // contention retries too, since CoreMIDI uses a real-time thread.
         for _ in 0..8 {
@@ -52,6 +59,9 @@ impl Queue {
                 .compare_exchange(at, at.wrapping_add(1), SeqCst, SeqCst)
                 .is_ok()
             {
+                // The slot word publishes the matching timestamp. The
+                // consumer releases both only when it advances read.
+                self.timestamps[at % CAPACITY].store(timestamp, Relaxed);
                 self.slots[at % CAPACITY].store(u32::from_be_bytes(message), SeqCst);
                 return;
             }
@@ -60,13 +70,13 @@ impl Queue {
         self.overflow.store(true, SeqCst);
     }
 
-    fn drain(&self, mut accept: impl FnMut([u8; 4])) {
+    fn drain(&self, mut accept: impl FnMut([u8; 4], u64)) {
         // Snapshot the end once. Producers can't extend this audio callback.
         let discard = self.overflow.swap(false, SeqCst);
         let end = self.write.load(SeqCst);
         let mut at = self.read.load(SeqCst);
         if discard {
-            accept(PANIC);
+            accept(PANIC, 0);
         }
         while at != end {
             let word = self.slots[at % CAPACITY].swap(0, SeqCst);
@@ -79,7 +89,10 @@ impl Queue {
                 break;
             }
             if !discard {
-                accept(word.to_be_bytes());
+                accept(
+                    word.to_be_bytes(),
+                    self.timestamps[at % CAPACITY].load(Relaxed),
+                );
             }
             at = at.wrapping_add(1);
         }
@@ -101,16 +114,13 @@ impl Holds {
         }
     }
 
-    fn note(&self, source: u8, note: u8, velocity: u8, piano: &mut Piano) {
+    fn release(&self, source: u8, note: u8, velocity: u8, piano: &mut Piano) {
         let mask = &self.notes[note as usize];
         let before = mask.load(Relaxed);
-        if velocity > 0 {
-            mask.store(before | source, Relaxed);
-            piano.note_on(note, velocity);
-        } else if before & source != 0 {
+        if before & source != 0 {
             mask.store(before & !source, Relaxed);
             if before == source {
-                piano.note_off(note);
+                piano.note_off_with_velocity(note, velocity);
             }
         }
     }
@@ -125,7 +135,12 @@ impl Holds {
 
     fn apply(&self, [source, command, number, value]: [u8; 4], piano: &mut Piano) {
         match (command, number) {
-            (NOTE, LOW..=HIGH) => self.note(source, number, value, piano),
+            (NOTE_OFF, LOW..=HIGH) => self.release(source, number, value, piano),
+            (NOTE, LOW..=HIGH) if value == 0 => self.release(source, number, 64, piano),
+            (NOTE, LOW..=HIGH) => {
+                self.notes[number as usize].fetch_or(source, Relaxed);
+                piano.note_on(number, value);
+            }
             (CC, 64 | 66 | 67) => self.pedal(source, number, value, piano),
             (CC, 120) => {
                 for mask in &self.notes {
@@ -143,7 +158,7 @@ impl Holds {
             }
             (CC, 123) => {
                 for note in LOW..=HIGH {
-                    self.note(source, note, 0, piano);
+                    self.release(source, note, 64, piano);
                 }
             }
             _ => {}
@@ -175,17 +190,23 @@ pub fn velocity(raw: u8, percent: i8) -> u8 {
 }
 
 pub fn midi(status: u8, a: u8, b: u8) {
-    match status & 0xf0 {
-        0x80 => QUEUE.push([MIDI, NOTE, a, 0]),
+    midi_at(status, a, b, 0);
+}
+
+pub fn midi_at(status: u8, a: u8, b: u8, timestamp: u64) {
+    let message = match status & 0xf0 {
+        // Only a real Note Off carries a measured release velocity.
+        NOTE_OFF => [MIDI, NOTE_OFF, a, b],
         NOTE if (LOW..=HIGH).contains(&a) => {
             if b > 0 {
                 LAST_STRIKE.store(b, Relaxed);
             }
-            QUEUE.push([MIDI, NOTE, a, velocity(b, CURVE.load(Relaxed))]);
+            [MIDI, NOTE, a, velocity(b, CURVE.load(Relaxed))]
         }
-        CC if matches!(a, 64 | 66 | 67 | 120 | 121 | 123) => QUEUE.push([MIDI, CC, a, b]),
-        _ => {}
-    }
+        CC if matches!(a, 64 | 66 | 67 | 120 | 121 | 123) => [MIDI, CC, a, b],
+        _ => return,
+    };
+    QUEUE.push_at(message, timestamp);
 }
 
 pub fn key(note: u8, velocity: u8) {
@@ -219,13 +240,64 @@ pub fn pedal_value(cc: u8) -> u8 {
     ui.max(midi)
 }
 
-pub fn drain(piano: &mut Piano) {
-    QUEUE.drain(|message| HOLDS.apply(message, piano));
+// Live MIDI timestamps refer to the interval just captured. Play that
+// interval in the next render block. Never move backwards on a delayed
+// packet or a timestamp-free UI event, preserving pedal edge ordering.
+pub fn render(piano: &mut Piano, buffer: &mut [[f32; 2]], now: u64, frames_per_tick: f64) {
+    render_from(&QUEUE, &HOLDS, piano, buffer, now, frames_per_tick);
+}
+
+fn render_from(
+    queue: &Queue,
+    holds: &Holds,
+    piano: &mut Piano,
+    buffer: &mut [[f32; 2]],
+    now: u64,
+    frames_per_tick: f64,
+) {
+    let mut cursor = 0;
+    queue.drain(|message, stamp| {
+        if stamp != 0 {
+            let age = (now.saturating_sub(stamp) as f64 * frames_per_tick).round() as usize;
+            let frame = buffer.len().saturating_sub(age.max(1));
+            if frame > cursor {
+                piano.render(&mut buffer[cursor..frame]);
+                cursor = frame;
+            }
+        }
+        holds.apply(message, piano);
+    });
+    piano.render(&mut buffer[cursor..]);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn drain(piano: &mut Piano) {
+        QUEUE.drain(|message, _| HOLDS.apply(message, piano));
+    }
+
+    #[test]
+    fn packet_timing_preserves_note_spacing_and_pedal_order() {
+        let queue = Queue::new();
+        let holds = Holds::new();
+        queue.push_at([MIDI, NOTE, 60, 90], 70);
+        queue.push_at([MIDI, CC, 66, 127], 70);
+        queue.push_at([MIDI, NOTE, 65, 110], 170);
+        queue.push_at([MIDI, NOTE_OFF, 60, 90], 169);
+        let mut actual = [[0.; 2]; 800];
+        render_from(&queue, &holds, &mut Piano::new(), &mut actual, 450, 2.);
+        let mut expected = [[0.; 2]; 800];
+        let mut p = Piano::new();
+        p.note_on(60, 90);
+        p.pedal(66, 127);
+        p.render(&mut expected[40..240]);
+        p.note_on(65, 110);
+        p.note_off_with_velocity(60, 90);
+        p.render(&mut expected[240..]);
+        assert_eq!(actual, expected);
+        assert!(actual.iter().flatten().any(|&x| x != 0.));
+    }
 
     #[test]
     fn curves_are_monotone_and_preserve_releases_and_endpoints() {
@@ -241,6 +313,27 @@ mod tests {
         }
         assert_eq!(velocity(64, -50), 48);
         assert!(velocity(64, 50) > 64);
+    }
+
+    #[test]
+    fn release_speed_reaches_the_action_only_when_the_last_source_lifts() {
+        let render = |command, velocity| {
+            let mut piano = Piano::new();
+            let holds = Holds::new();
+            let mut out = vec![[0.; 2]; 6000];
+            holds.apply([KEY, NOTE, 52, 82], &mut piano);
+            holds.apply([MIDI, NOTE, 52, 100], &mut piano);
+            holds.apply([KEY, NOTE, 52, 0], &mut piano);
+            piano.render(&mut out[..2000]);
+            holds.apply([MIDI, command, 52, velocity], &mut piano);
+            piano.render(&mut out[2000..]);
+            out
+        };
+        let slow = render(NOTE_OFF, 0);
+        let fast = render(NOTE_OFF, 127);
+        assert_eq!(slow[..2000], fast[..2000]);
+        assert_ne!(slow[2000..], fast[2000..]);
+        assert_eq!(render(NOTE, 0), render(NOTE_OFF, 64));
     }
 
     #[test]
@@ -292,7 +385,7 @@ mod tests {
                 queue.push(event);
             }
             let mut received = Vec::new();
-            queue.drain(|event| received.push(event));
+            queue.drain(|event, _| received.push(event));
             assert_eq!(received, events);
         }
     }
@@ -307,11 +400,11 @@ mod tests {
         }
         queue.push([MOUSE, NOTE, 60, 0]);
         let mut received = Vec::new();
-        queue.drain(|event| received.push(event));
+        queue.drain(|event, _| received.push(event));
         queue.slots[0].store(u32::from_be_bytes(strike), SeqCst);
-        queue.drain(|event| received.push(event));
+        queue.drain(|event, _| received.push(event));
         queue.push(strike);
-        queue.drain(|event| received.push(event));
+        queue.drain(|event, _| received.push(event));
         assert_eq!(received, [PANIC, PANIC, strike]);
     }
 }

@@ -1,18 +1,66 @@
 //! Shared bridge mobility, plate modes and acoustic radiation.
-use super::{DT, RATE};
+use super::{DT, Position, RATE};
 use std::f32::consts::{PI, TAU};
 
-struct Resonance {
+// Coordinates on an effective 1.31 x 1.90 m vibrating panel, in metres
+// from its centre. +x points towards the treble, +y towards the tail.
+// The short bridge crosses over the lower end of the long bridge.
+const BRIDGE: [[f32; 2]; 8] = [
+    [-0.22, 0.72],
+    [-0.04, 0.33],
+    [-0.48, 0.46],
+    [-0.28, 0.06],
+    [-0.04, -0.28],
+    [0.18, -0.48],
+    [0.38, -0.60],
+    [0.54, -0.69],
+];
+pub(super) type Field = [f32; BRIDGE.len()];
+
+// The interpolation is its own transpose on the way back. Power
+// F*velocity at the string equals the sum of powers at the two ports.
+pub(super) struct Contact {
+    first: usize,
+    weights: [f32; 2],
+}
+
+impl Contact {
+    pub fn new(note: u8, leverage: f32) -> Self {
+        let x = if note <= 40 {
+            (note - 21) as f32 / 19.
+        } else {
+            2. + 5. * (note - 41) as f32 / 67.
+        };
+        let first = if note <= 40 { 0 } else { (x as usize).min(6) };
+        let t = x - first as f32;
+        Self {
+            first,
+            weights: [leverage * (1. - t), leverage * t],
+        }
+    }
+
+    pub fn sample(&self, field: &Field) -> f32 {
+        let [a, b] = self.weights;
+        a * field[self.first] + b * field[self.first + 1]
+    }
+
+    pub fn drive(&self, field: &mut Field, force: f32) {
+        field[self.first] += self.weights[0] * force;
+        field[self.first + 1] += self.weights[1] * force;
+    }
+}
+
+struct Resonance<const N: usize> {
     q: f32,
     v: f32,
     cos: f32,
     sin: f32,
     drive: f32,
-    shape: [f32; 2],
+    shape: [f32; N],
     radiation: [f32; 2],
 }
 
-impl Resonance {
+impl<const N: usize> Resonance<N> {
     fn step(&mut self, radiation: &mut [f32; 2]) {
         let (q, v) = (self.q, self.v);
         self.v = self.cos * v - self.sin * q;
@@ -24,10 +72,75 @@ impl Resonance {
 
 const CASE_MODES: usize = 32;
 
+pub(super) struct Radiation {
+    panel: [f32; 2],
+    regions: Field,
+    case: [f32; 2],
+    frame: [f32; 2],
+}
+
+// Velocity response of a damped mass on a spring, discretized with
+// the bilinear transform. Unit peak admittance, zero at DC and Nyquist.
+struct Band<const N: usize = 2> {
+    b: f32,
+    a1: f32,
+    a2: f32,
+    z1: [f32; N],
+    z2: [f32; N],
+}
+
+impl<const N: usize> Band<N> {
+    fn new(hz: f32, q: f32) -> Self {
+        let k = (PI * hz * DT).tan();
+        let norm = 1. / (1. + k / q + k * k);
+        Self {
+            b: k / q * norm,
+            a1: 2. * (k * k - 1.) * norm,
+            a2: (1. - k / q + k * k) * norm,
+            z1: [0.; N],
+            z2: [0.; N],
+        }
+    }
+
+    fn step(&mut self, i: usize, force: f32) -> f32 {
+        let v = self.b * force + self.z1[i];
+        self.z1[i] = self.z2[i] - self.a1 * v;
+        self.z2[i] = -self.b * force - self.a2 * v;
+        v
+    }
+}
+
+// Above the plate's transition region bending concentrates between
+// adjacent ribs. Model the first two transverse families in each bay.
+// Closer rib spacing raises the cutoff as inverse spacing squared.
+struct Bay {
+    bending: [Band<1>; 2],
+    pan: [f32; 2],
+}
+
+impl Bay {
+    fn new(i: usize) -> Self {
+        let span: f32 = [0.148, 0.139, 0.145, 0.132, 0.128, 0.122, 0.116, 0.111][i];
+        let f = 1220. * (0.13 / span).powi(2);
+        let angle = [0.30_f32, 0.46, 0.53, 0.66, 0.86, 1.02, 1.17, 1.30][i];
+        Self {
+            bending: [Band::new(f, 3.7), Band::new(f * 3.64, 2.3)],
+            pan: [angle.cos(), angle.sin()],
+        }
+    }
+}
+
 pub(super) struct Board {
-    modes: Vec<Resonance>,
-    pub velocity: [f32; 2],
-    case: Vec<Resonance>,
+    local: [Band<8>; 5],
+    bays: [Bay; 8],
+    frame: [Band; 2],
+    rocking: [Band; 3],
+    shear: [Band; 3],
+    pub side: [f32; 2],
+    modes: Vec<Resonance<8>>,
+    pub front: [f32; 2],
+    pub velocity: Field,
+    case: Vec<Resonance<0>>,
     key_shapes: Vec<[f32; CASE_MODES]>,
 }
 
@@ -37,29 +150,39 @@ impl Board {
         // Orthotropic plate approximation. The effective spans are shorter
         // than the case. These bending coefficients and losses are estimates.
         let (a, b) = (2.75 - 0.85, 1.60 - 0.29);
-        for m in 1..=11 {
-            for n in 1..=8 {
+        for m in 1..=24 {
+            for n in 1..=20 {
                 let x = m as f32 / a;
                 let y = n as f32 / b;
-                let f = ((112. * x * x).powi(2) + (68. * y * y).powi(2) + (119. * x * y).powi(2))
-                    .sqrt();
-                if f > 3200. {
+                // Bending, effective in-plane tension from the crown
+                // and a low-frequency restoring term from the rim.
+                let f = ((40.32 * x * x).powi(2)
+                    + (24.48 * y * y).powi(2)
+                    + (42.84 * x * y).powi(2)
+                    + 25.6_f32.powi(2) * (x * x + y * y)
+                    + 50_f32.powi(2))
+                .sqrt();
+                if f > 4550. {
                     continue;
                 }
-                let loss = 17. + f * 0.079;
+                let loss = 9.45 + 0.03213 * f;
                 let decay = (-loss * DT).exp();
                 let (s, c) = (TAU * f * DT).sin_cos();
                 let sample = |u: f32, v: f32| (PI * m as f32 * u).sin() * (PI * n as f32 * v).sin();
-                let shape = [sample(0.38, 0.42), sample(0.71, 0.54)];
+                let shape = BRIDGE.map(|[x, y]| sample(0.5 + y / a, 0.5 + x / b));
                 // The listening positions sample other parts of the panel
                 // than the bridge. Resolve a mix of local and spatially
                 // averaged motion, with greater efficiency at short wavelengths.
-                let efficiency = 2400. + 5100. * f / (f + 950.);
+                // Integrating the signed mode over a finite emitting
+                // patch cancels adjacent lobes at short wavelengths.
+                // Gaussian spatial average plus a smaller local term.
+                let aperture = (-0.5 * (PI * 0.19).powi(2) * (x * x + y * y)).exp();
+                let efficiency = (3100. + 8900. * f / (f + 690.)) * (0.34 + 0.66 * aperture);
                 let radiation = [
-                    efficiency * (0.48 * shape[0] + 0.52 * sample(0.28, 0.54)),
-                    efficiency * (0.48 * shape[1] + 0.52 * sample(0.63, 0.39)),
+                    efficiency * (0.27 * shape[2] + 0.73 * sample(0.63, 0.34)),
+                    efficiency * (0.27 * shape[5] + 0.73 * sample(0.31, 0.67)),
                 ];
-                let mobility = 0.00068 / (1. + (f / 440.).powf(1.45));
+                let mobility = 0.0002565 / (1. + (f / 590.).powf(1.25));
                 modes.push(Resonance {
                     q: 0.,
                     v: 0.,
@@ -78,16 +201,16 @@ impl Board {
             let k = i as f32;
             let f = 61. + 31. * k + 1.8 * k * k;
             let (s, c) = (TAU * f * DT).sin_cos();
-            let loss = 44. + 0.074 * f;
+            let loss = 43. + 0.07 * f;
             let decay = (-loss * DT).exp();
-            let shape = [0.; 2];
+            let shape = [];
             let radiation = [(k * 1.77).sin(), (k * 1.86).sin()];
             case.push(Resonance {
                 q: 0.,
                 v: 0.,
                 cos: c * decay,
                 sin: s * decay,
-                drive: 6250. * DT / (1. + (f / 690.).powi(2)),
+                drive: 5700. * DT / (1. + (f / 690.).powi(2)),
                 shape,
                 radiation,
             });
@@ -101,16 +224,62 @@ impl Board {
             })
             .collect();
         Self {
+            bays: std::array::from_fn(Bay::new),
+            local: [
+                Band::new(286., 1.24),
+                Band::new(128., 1.075),
+                Band::new(655., 1.05),
+                Band::new(1770., 0.98),
+                Band::new(4550., 0.96),
+            ],
+            shear: [
+                Band::new(264., 1.4),
+                Band::new(842., 0.9),
+                Band::new(2860., 1.16),
+            ],
+            side: [0.; 2],
+            rocking: [
+                Band::new(485., 0.9),
+                Band::new(1820., 0.82),
+                Band::new(4120., 1.32),
+            ],
+            frame: [Band::new(1300., 1.1), Band::new(3420., 1.4)],
             key_shapes,
             case,
             modes,
-            velocity: [0.; 2],
+            front: [0.; 2],
+            velocity: [0.; 8],
         }
     }
 
     pub fn clear(&mut self) {
-        self.velocity = [0.; 2];
-        for mode in self.modes.iter_mut().chain(&mut self.case) {
+        self.velocity = [0.; 8];
+        self.front = [0.; 2];
+        self.side = [0.; 2];
+        for b in &mut self.local {
+            b.z1 = [0.; 8];
+            b.z2 = [0.; 8];
+        }
+        for bay in &mut self.bays {
+            for b in &mut bay.bending {
+                b.z1 = [0.];
+                b.z2 = [0.];
+            }
+        }
+        for b in self
+            .frame
+            .iter_mut()
+            .chain(&mut self.shear)
+            .chain(&mut self.rocking)
+        {
+            b.z1 = [0.; 2];
+            b.z2 = [0.; 2];
+        }
+        for mode in &mut self.modes {
+            mode.q = 0.;
+            mode.v = 0.;
+        }
+        for mode in &mut self.case {
             mode.q = 0.;
             mode.v = 0.;
         }
@@ -122,28 +291,140 @@ impl Board {
         }
     }
 
-    pub fn respond(&mut self, force: [f32; 2], knock: [f32; 2]) -> [f32; 2] {
+    pub fn respond(
+        &mut self,
+        force: Field,
+        knock: Field,
+        bearing: [f32; 2],
+        tension: [f32; 2],
+        lateral: [f32; 2],
+    ) -> Radiation {
         // The residual conductance represents the many unresolved modes.
         // Sending velocity back through the same shape functions that
         // projected force couples unisons and different keys in both directions.
-        let mut response = [0.; 2];
+        let mut response = [0.; 8];
         let mut radiation = [0.; 2];
+        let total: Field = std::array::from_fn(|i| force[i] + 0.85 * knock[i]);
         for m in &mut self.modes {
-            let drive =
-                m.shape[0] * (force[0] + 1.4 * knock[0]) + m.shape[1] * (force[1] + 1.4 * knock[1]);
+            let drive = m.shape.iter().zip(total).map(|(a, b)| a * b).sum::<f32>();
             m.v += m.drive * drive;
             m.step(&mut radiation);
-            response[0] += m.shape[0] * m.v;
-            response[1] += m.shape[1] * m.v;
+            for (v, shape) in response.iter_mut().zip(m.shape) {
+                *v += shape * m.v;
+            }
         }
+        let mut case = [0.; 2];
+        let mut frame = [0.; 2];
+        let mut regions = [0.; 8];
         for m in &mut self.case {
-            m.step(&mut radiation);
+            m.step(&mut case);
+        }
+        for (i, bay) in self.bays.iter_mut().enumerate() {
+            let [crown, low, body, mid, high] = self.local.each_mut().map(|b| b.step(i, force[i]));
+            let [first, second] = bay.bending.each_mut().map(|b| b.step(0, force[i]));
+            // All residues in the driving-point response are positive.
+            // A rib resonance changes the load on the wire as well as
+            // the sound projected towards the microphones.
+            self.velocity[i] = 0.62 * response[i]
+                + 0.000_026 * crown
+                + 0.000_059 * force[i]
+                + 0.000_090 * low
+                + 0.000_048 * body
+                + 0.000_040 * mid
+                + 0.000_038 * high
+                + 0.000_030 * first
+                + 0.000_020 * second;
+            let rib = 0.50 * first + 0.28 * second;
+            let diffuse = 1.50 * low + 0.78 * body + 1.20 * mid + 0.85 * high + rib;
+            let local = 1.14 * low
+                + 0.69 * crown
+                + 1.20 * body
+                + 0.97 * mid
+                + 0.93 * high
+                + rib
+                + 5200. * response[i];
+            regions[i] = 0.74 * local;
+            for (out, pan) in radiation.iter_mut().zip(bay.pan) {
+                *out += pan * diffuse;
+            }
         }
         for ch in 0..2 {
-            self.velocity[ch] = 0.000_173 * force[ch] + response[ch];
-            radiation[ch] += 0.91 * force[ch];
+            // In-plane bending has smaller admittance and a different
+            // radiation pattern from normal motion. Give the two sides
+            // opposite polarity with some overlap across the panel.
+            let [bass, center, top] = self.shear.each_mut().map(|b| b.step(ch, lateral[ch]));
+            self.side[ch] = 0.000_018 * bass + 0.000_019 * center + 0.000_022 * top;
+            let direct = 0.68 * bass + 0.84 * center + 0.94 * top;
+            radiation[ch] += direct * if ch == 0 { 0.68 } else { -0.58 };
+            radiation[1 - ch] += direct * 0.5;
+            // Tension pulls along the strings and rocks the bridge.
+            // Approximate the resulting radiation separately so it
+            // cannot feed back as vertical motion at the string ends.
+            let [twist, rib, cap] = self.rocking.each_mut().map(|b| b.step(ch, tension[ch]));
+            radiation[ch] += 0.12 * twist + 0.39 * rib + 0.38 * cap;
+            // Frame motion excites the front duplex and the speaking wire.
+            let [crossbar, capo] = self.frame.each_mut().map(|b| b.step(ch, bearing[ch]));
+            self.front[ch] = 0.000027 * crossbar + 0.000018 * capo;
+            frame[ch] = 0.09 * crossbar + 0.045 * capo;
         }
-        radiation
+        Radiation {
+            panel: radiation,
+            regions,
+            case,
+            frame,
+        }
+    }
+}
+
+#[cfg(test)]
+mod bridge_tests {
+    use super::*;
+
+    #[test]
+    fn bridge_interpolation_preserves_work_and_the_scale_break() {
+        let velocity = [0.7, -0.2, 0.8, -0.5, 0.1, 0.9, -0.4, 0.3];
+        for n in crate::LOW..=crate::HIGH {
+            let pin = Contact::new(n, 0.83);
+            let force = -1.21;
+            let mut field = [0.; 8];
+            pin.drive(&mut field, force);
+            if n <= 40 {
+                assert_eq!(field[2..], [0.; 6]);
+            } else {
+                assert_eq!(field[..2], [0.; 2]);
+            }
+            let power = field.iter().zip(velocity).map(|(f, v)| f * v).sum::<f32>();
+            assert!((force * pin.sample(&velocity) - power).abs() < 2e-7);
+        }
+    }
+
+    #[test]
+    fn an_impulse_propagates_reciprocally_between_bridges() {
+        let impulse = |from: usize, to: usize| {
+            let mut board = Board::new();
+            let mut f = [0.; 8];
+            f[from] = 1.;
+            let mut out = Vec::new();
+            for _ in 0..2048 {
+                board.respond(f, [0.; 8], [0.; 2], [0.; 2], [0.; 2]);
+                out.push(board.velocity[to]);
+                f[from] = 0.;
+            }
+            board.clear();
+            board.respond(f, [0.; 8], [0.; 2], [0.; 2], [0.; 2]);
+            assert_eq!(board.velocity, [0.; 8]);
+            out
+        };
+        let forward = impulse(1, 4);
+        let reverse = impulse(4, 1);
+        assert!(forward.iter().any(|v| v.abs() > 1e-8));
+        assert!(
+            forward
+                .iter()
+                .zip(reverse)
+                .all(|(a, b)| (a - b).abs() < 1e-10)
+        );
+        assert_ne!(impulse(3, 3), impulse(5, 5));
     }
 }
 
@@ -183,18 +464,509 @@ impl Delay {
         let u = delay - i as f32;
         self.tap(i) * (1. - u) + self.tap(i + 1) * u
     }
+
+    // Fade between stationary images at the three lid positions so a
+    // fast control change doesn't sweep the delay and bend the pitch.
+    fn lid_image(&self, lid: f32, closed: f32, travel: f32) -> f32 {
+        let middle = self.path(closed + 0.5 * travel);
+        let end = self.path(if lid < 0.5 { closed } else { closed + travel });
+        let blend = (2. * lid - 1.).abs();
+        (1. - blend) * middle + blend * end
+    }
 }
 
-// Eight diffuse room paths with orthogonal scattering and wall absorption.
-// Unequal, mutually prime transit lengths reduce coincident reflections.
-const LENGTHS: [usize; 8] = [1151, 1327, 1543, 1747, 1999, 2237, 2539, 2801];
+// The direct paths belong to the instrument. Image sources approximate
+// the six first reflections of a rectangular recital room. The late
+// field has its own travel times and no feedback into the piano.
+struct Image {
+    source: usize,
+    metres: f32,
+    gain: f32,
+}
+
+// Half-spacing, distance along the piano and height above the floor.
+const PLAYER: [f32; 3] = [0.09, -0.92, 1.27];
+const HALL: [f32; 3] = [0.11, -4.14, 1.4];
+
+fn panel_distances([x, y, z]: [f32; 3]) -> [f32; 2] {
+    // Two broad emitting areas, centered about 42 cm either side of
+    // the panel's midline. Their depths are averaged for direct sound.
+    let depth = y.hypot(z - 0.91);
+    [(0.42 - x).hypot(depth), (0.42 + x).hypot(depth)]
+}
+
+fn images(receiver: [f32; 3]) -> [Image; 12] {
+    std::array::from_fn(|i| {
+        let source = i % 2;
+        let mut point = [[-0.42, 0.035, 0.91], [0.42, -0.05, 0.91]][source];
+        // (normal axis, plane in metres, signed pressure reflection)
+        // The underside of the panel radiates with opposite polarity.
+        let (axis, plane, reflection) = [
+            (0, -5.6, 0.74),
+            (0, 5.1, 0.78),
+            (1, -8.3, 0.67),
+            (1, 6.2, 0.72),
+            (2, 0., -0.38),
+            (2, 5.5, 0.69),
+        ][i / 2];
+        point[axis] = 2. * plane - point[axis];
+        let metres = (0..3)
+            .map(|k| (point[k] - receiver[k]).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        Image {
+            source,
+            metres,
+            gain: 0.74 * reflection / metres,
+        }
+    })
+}
+
+const PATHS: [usize; 16] = [
+    1601, 1789, 1867, 1999, 2131, 2269, 2341, 2473, 2579, 2689, 2851, 2971, 3089, 3253, 3319, 3469,
+];
+
+struct Wall {
+    path: Delay,
+    gain: f32,
+    pole: f32,
+    state: f32,
+}
+
+impl Wall {
+    fn new(n: usize) -> Self {
+        // Amplitude falls 60 dB in T seconds, independently of path
+        // length. Match the one-pole loss at DC and at 6 kHz.
+        let decay = |seconds: f32| 0.001_f32.powf(n as f32 * DT / seconds);
+        let gain = decay(1.33);
+        let ratio = decay(0.64) / gain;
+        let h = (ratio.recip().powi(2) - 1.) / (2. * (1. - (TAU * 6000. * DT).cos()));
+        let pole = 2. * h / (1. + 2. * h + (1. + 4. * h).sqrt());
+        Self {
+            path: Delay::new(n),
+            gain,
+            pole,
+            state: 0.,
+        }
+    }
+}
+
+struct Room {
+    images: [[[Image; 12]; 2]; 3],
+    sources: [Delay; 2],
+    walls: [Wall; 16],
+}
+
+impl Room {
+    fn new() -> Self {
+        let images = [PLAYER, [0.37, -0.11, 1.16], HALL]
+            .map(|[x, y, z]| [images([-x, y, z]), images([x, y, z])]);
+        Self {
+            images,
+            sources: std::array::from_fn(|_| Delay::new(3072)),
+            walls: PATHS.map(Wall::new),
+        }
+    }
+
+    fn clear(&mut self) {
+        for d in &mut self.sources {
+            d.data.fill(0.);
+        }
+        for wall in &mut self.walls {
+            wall.state = 0.;
+            wall.path.data.fill(0.);
+        }
+    }
+
+    fn scatter(x: &mut [f32; 16]) {
+        // Normalized Hadamard junction. Each returning wave contributes
+        // equally to every outgoing direction. Scattering conserves energy.
+        for stride in [1, 2, 4, 8] {
+            for pair in x.chunks_exact_mut(stride * 2) {
+                for i in 0..stride {
+                    let (a, b) = (pair[i], pair[i + stride]);
+                    pair[i] = a + b;
+                    pair[i + stride] = a - b;
+                }
+            }
+        }
+        for a in x {
+            *a *= 0.25;
+        }
+    }
+
+    fn step(&mut self, input: [f32; 2], mix: [f32; 3]) -> [f32; 2] {
+        for (d, x) in self.sources.iter_mut().zip(input) {
+            d.push(x);
+        }
+        let mut waves = [0.; 16];
+        let mut late = [0.; 2];
+        for (i, wall) in self.walls.iter_mut().enumerate() {
+            let arrival = wall.path.data[wall.path.cursor];
+            wall.state = wall.pole * wall.state + (1. - wall.pole) * arrival;
+            waves[i] = wall.state * wall.gain;
+            late[(i >> 1) & 1] += if i & 4 == 0 { wall.state } else { -wall.state };
+        }
+        Self::scatter(&mut waves);
+        for (i, wall) in self.walls.iter_mut().enumerate() {
+            let sign = if (i & 8) == 0 { 1. } else { -1. };
+            wall.path.push(waves[i] + sign * input[i & 1] * 0.35355338);
+        }
+
+        let mut out = [0.; 2];
+        for (p, weight) in mix.into_iter().enumerate() {
+            if weight == 0. {
+                continue;
+            }
+            for (ch, paths) in self.images[p].iter().enumerate() {
+                let early = paths
+                    .iter()
+                    .map(|ray| self.sources[ray.source].path(ray.metres) * ray.gain)
+                    .sum::<f32>();
+                let diffuse = if p == 2 {
+                    0.85 * late[ch] + 0.23 * late[1 - ch]
+                } else {
+                    late[ch]
+                };
+                out[ch] += weight * [1., 0.42, 1.85][p] * (early + 0.37 * diffuse);
+            }
+        }
+        out
+    }
+}
+
+// Bending waves reach remote parts of the panel with group delay
+// approximately proportional to 1/sqrt(f). Approximate this smooth
+// dispersion with first-order allpasses, avoiding periodic delay echoes.
+struct PanelPath {
+    poles: [f32; 24],
+    memory: [f32; 24],
+}
+
+impl PanelPath {
+    fn new(length: f32) -> Self {
+        let poles = std::array::from_fn(|i| {
+            let samples = length * (1.2 + 780. / (i as f32 + 1.9).powi(2));
+            (samples - 1.) / (samples + 1.)
+        });
+        Self {
+            poles,
+            memory: [0.; 24],
+        }
+    }
+
+    fn step(&mut self, mut wave: f32) -> f32 {
+        for (&pole, memory) in self.poles.iter().zip(&mut self.memory) {
+            let next = *memory - pole * wave;
+            *memory = wave + pole * next;
+            wave = next;
+        }
+        wave
+    }
+}
+
+// Short bending-wave paths across the board and back from the ribs
+// and rim. Resolve the delayed radiation of the plate independently
+// of the exterior acoustic paths. The bridge load is in Board.
+struct Span {
+    travel: Delay,
+    bending: PanelPath,
+    loss: f32,
+    pole: f32,
+    state: f32,
+    slow: f32,
+}
+struct Ribs([Span; 8]);
+
+impl Ribs {
+    fn new() -> Self {
+        Self([90, 125, 185, 193, 276, 265, 309, 419].map(|samples| {
+            let t = samples as f32 * DT;
+            Span {
+                travel: Delay::new(samples),
+                bending: PanelPath::new(0.55 + 130. * t),
+                loss: (-24. * t).exp(),
+                pole: (-TAU * 3020. * DT * (0.005 / t).sqrt()).exp(),
+                state: 0.,
+                slow: 0.,
+            }
+        }))
+    }
+    fn clear(&mut self) {
+        for path in &mut self.0 {
+            path.travel.data.fill(0.);
+            path.bending.memory.fill(0.);
+            path.state = 0.;
+            path.slow = 0.;
+        }
+    }
+    fn step(&mut self, x: [f32; 2]) -> [f32; 2] {
+        let mut waves = [0.; 8];
+        for (span, w) in self.0.iter_mut().zip(&mut waves) {
+            let arrival = span.bending.step(span.travel.data[span.travel.cursor]);
+            span.state += (1. - span.pole) * (arrival - span.state);
+            // Long wavelengths travel more slowly through the bending
+            // path. Include their extra dissipation on the return trip.
+            span.slow += 0.004 * (span.state - span.slow);
+            *w = span.loss * (span.state - 0.36 * span.slow);
+        }
+        // Subtract twice the mean (Householder reflection), permute
+        // the returns and reverse alternate edge groups. These operations
+        // conserve energy. Only the path losses attenuate each circuit.
+        let mean2 = 0.25 * waves.iter().sum::<f32>();
+        let mut result = [0.; 2];
+        for (i, span) in self.0.iter_mut().enumerate() {
+            let edge = if i & 4 == 0 { 1. } else { -1. };
+            let direction = if i & 2 == 0 { 1. } else { -1. };
+            span.travel
+                .push(edge * (waves[(i + 3) % 8] - mean2) + direction * 0.5 * x[i % 2]);
+            result[i % 2] += edge * waves[i];
+        }
+        result
+    }
+}
+
+// Two receivers above the board inside the closed lid. Coordinates share
+// the bridge frame (metres). Effective opening angles and cavity dimensions
+// are estimates, including the clearance between board and strings.
+const INSIDE: [[f32; 3]; 2] = [[-0.24, 0.24, 0.16], [0.24, -0.41, 0.16]];
+const LID_ANGLES: [f32; 3] = [0., 0.17, 0.58];
+const HINGE: f32 = -0.72;
+const CLEARANCE: f32 = 0.23;
+
+struct Pickup {
+    direct: f32,
+    gain: f32,
+    plane: f32,
+    pole: f32,
+    incident: f32,
+    reflected: [(f32, f32); 3],
+    edge: f32,
+    shadow: f32,
+}
+
+impl Pickup {
+    fn new([x, y]: [f32; 2], [u, v, h]: [f32; 3]) -> Self {
+        let distance = |dx: f32, dz: f32| dx.hypot(v - y).hypot(dz);
+        let direct = distance(u - x, h);
+        // A radiating area spreads less rapidly than a point source in
+        // the near field. Offset the inverse-distance law by the effective
+        // aperture. High frequencies become directional off the normal.
+        let spreading = |r: f32| 0.55 / r.hypot(0.37);
+        let oblique = (u - x).hypot(v - y) / direct;
+        let pole = (-TAU * DT * 2100. / oblique.max(0.1)).exp();
+        // Mirror the emitting patch in the lid plane about the bass hinge.
+        // Crossfade the three fixed paths when moving the lid so a held
+        // note doesn't pitch-bend with the moving reflection.
+        let reflected = LID_ANGLES.map(|angle| {
+            let (s, c) = angle.sin_cos();
+            let d = (x - HINGE) * s + CLEARANCE * c;
+            let r = distance(u - (x - 2. * d * s), h - 2. * d * c);
+            (r, 0.29 * spreading(r))
+        });
+        // Opposite-polarity radiation from below the panel bends around
+        // the nearest edge. Minimize the broken path along each rim edge
+        // by unfolding the receiver into the plane of the panel.
+        let edge = |a: f32, b: f32, along: f32, end: f32| {
+            along.hypot((a - end).abs() + (b - end).hypot(h))
+        };
+        let edge = edge(x, u, v - y, -0.68)
+            .min(edge(x, u, v - y, 0.68))
+            .min(edge(y, v, u - x, -0.96))
+            .min(edge(y, v, u - x, 0.96));
+        Self {
+            direct,
+            gain: spreading(direct),
+            plane: spreading(direct).sqrt(),
+            pole,
+            incident: 0.,
+            reflected,
+            edge,
+            shadow: 0.,
+        }
+    }
+
+    fn receive(&mut self, wave: &Delay, index: usize, fade: f32) -> f32 {
+        let direct = wave.path(self.direct);
+        self.incident += (1. - self.pole) * (direct - self.incident);
+        self.shadow += 0.055 * (wave.path(self.edge) - self.shadow);
+        let image = |(d, g)| wave.path(d) * g;
+        let a = image(self.reflected[index]);
+        let b = image(self.reflected[index + 1]);
+        self.gain * (0.65 * direct + 0.35 * self.incident) + a + fade * (b - a) - 0.16 * self.shadow
+    }
+}
+
+// Low-order standing pressure waves in the shallow air volume. Approximate
+// the wedge by a leaky box of mean height. A rigid boundary gives a pressure
+// antinode, hence cosine shapes on both excitation and reception.
+struct AirMode {
+    drive: Field,
+    listen: [f32; 2],
+    states: [[f32; 4]; 3],
+    p: f32,
+    v: f32,
+}
+
+impl AirMode {
+    fn new([nx, ny, nz]: [u8; 3]) -> Self {
+        let kx = nx as f32 * PI / 1.36;
+        let ky = ny as f32 * PI / 1.92;
+        let shape = |[x, y]: [f32; 2]| (kx * (x + 0.68)).cos() * (ky * (y + 0.96)).cos();
+        let states = LID_ANGLES.map(|angle| {
+            let height = CLEARANCE - HINGE * angle.tan();
+            let kz = nz as f32 * PI / height;
+            let omega = 343. * kx.hypot(ky).hypot(kz);
+            let (s, c) = (omega * DT).sin_cos();
+            // Radiation through the aperture increases loss as it opens.
+            let decay = (-(98. + 0.046 * omega + 1250. * angle.sin()) * DT).exp();
+            // Normalize the cosine field by its squared integral.
+            // Pressure = sqrt(air bulk modulus / modal volume) * p.
+            let nodes = i32::from(nx != 0) + i32::from(ny != 0) + i32::from(nz != 0);
+            let volume = height * 1.36 * 1.92 * 0.5_f32.powi(nodes);
+            let scale = (1.20 * 343. * 343. / volume).sqrt();
+            [c * decay, s * decay, scale, (kz * INSIDE[0][2]).cos()]
+        });
+        Self {
+            drive: BRIDGE.map(shape),
+            listen: INSIDE.map(|[x, y, _]| shape([x, y])),
+            states,
+            p: 0.,
+            v: 0.,
+        }
+    }
+
+    fn step(&mut self, velocity: &Field, load: &mut Field, index: usize, fade: f32) -> f32 {
+        // Interpolate damped rotations. Their convex combination is also
+        // contractive, including during fast changes of the lid control.
+        let a = self.states[index];
+        let b = self.states[index + 1];
+        let [c, s, scale, output] = std::array::from_fn(|i| a[i] + fade * (b[i] - a[i]));
+        // Only a fraction of each patch moves coherently with its bridge.
+        // Use the same effective area to convert motion to volume flow
+        // and acoustic pressure back to a reaction force in newtons.
+        const AREA: f32 = 0.065;
+        let flow = AREA
+            * self
+                .drive
+                .iter()
+                .zip(velocity)
+                .map(|(x, y)| x * y)
+                .sum::<f32>();
+        let p = self.p;
+        self.p = c * p + s * self.v + DT * scale * flow;
+        self.v = c * self.v - s * p;
+        let pressure = self.p * scale;
+        for (f, shape) in load.iter_mut().zip(self.drive) {
+            *f -= shape * (AREA * pressure);
+        }
+        output * pressure
+    }
+}
+
+struct Interior {
+    patches: [(Delay, [Pickup; 2]); BRIDGE.len()],
+    modes: [AirMode; 8],
+    diffuse: [Delay; 2],
+    pressure: [f32; 2],
+}
+
+impl Interior {
+    fn new() -> Self {
+        Self {
+            patches: BRIDGE.map(|xy| {
+                let mut pair = INSIDE.map(|mic| Pickup::new(xy, mic));
+                // Sound directly above a broad moving panel approaches
+                // a plane wave. Average over the aperture with gentler
+                // spreading than the individual patch rays. Normalize
+                // the receiver weights to avoid favoring one register.
+                let norm = pair[0].plane.hypot(pair[1].plane);
+                for mic in &mut pair {
+                    mic.plane /= norm;
+                }
+                (Delay::new(512), pair)
+            }),
+            modes: [
+                [1, 0, 0],
+                [0, 1, 0],
+                [1, 1, 0],
+                [0, 2, 0],
+                [2, 0, 0],
+                [2, 1, 0],
+                [0, 0, 1],
+                [1, 0, 1],
+            ]
+            .map(AirMode::new),
+            diffuse: std::array::from_fn(|_| Delay::new(256)),
+            pressure: [0.; 2],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.pressure = [0.; 2];
+        for (wave, pair) in &mut self.patches {
+            wave.data.fill(0.);
+            for receiver in pair {
+                receiver.incident = 0.;
+                receiver.shadow = 0.;
+            }
+        }
+        for mode in &mut self.modes {
+            mode.p = 0.;
+            mode.v = 0.;
+        }
+        for d in &mut self.diffuse {
+            d.data.fill(0.);
+        }
+    }
+
+    fn couple(&mut self, velocity: &Field, load: &mut Field, lid: f32) {
+        let index = usize::from(lid >= 0.5);
+        let fade = 2. * lid - index as f32;
+        self.pressure = [0.; 2];
+        for mode in &mut self.modes {
+            let x = mode.step(velocity, load, index, fade);
+            for (p, gain) in self.pressure.iter_mut().zip(mode.listen) {
+                *p += x * gain;
+            }
+        }
+    }
+
+    fn step(&mut self, regions: Field, lid: f32) -> ([f32; 2], [f32; 2]) {
+        let index = usize::from(lid >= 0.5);
+        let fade = 2. * lid - index as f32;
+        let mut pressure = [0.; 2];
+        let mut plane = [0.; 2];
+        for ((wave, pair), x) in self.patches.iter_mut().zip(regions) {
+            wave.push(x);
+            for (ch, mic) in pair.iter_mut().enumerate() {
+                pressure[ch] += mic.receive(wave, index, fade);
+                plane[ch] += mic.plane * x;
+            }
+        }
+        // Delay the modal field by one panel crossing. The direct rays
+        // above account for the first arrivals at each pickup.
+        for ch in 0..2 {
+            self.diffuse[ch].push(self.pressure[ch]);
+            pressure[ch] += 0.85 * self.diffuse[ch].path(1.58);
+        }
+        (pressure, plane)
+    }
+}
 
 pub(super) struct Air {
+    interior: Interior,
+    ribs: Ribs,
+    panel: [PanelPath; 2],
+    player_paths: [f32; 2],
+    hall_paths: [f32; 2],
     body: [Delay; 2],
-    walls: [Delay; 8],
-    scatter: [[Delay; 4]; 2],
-    loss: [f32; 8],
-    gain: [f32; 8],
+    local: [Delay; 2],
+    action: [Delay; 2],
+    mix: [f32; 3],
+    target: [f32; 3],
+    room: Room,
+    room_active: bool,
     shaded: [f32; 2],
     air: [f32; 2],
     low: [f32; 2],
@@ -202,14 +974,26 @@ pub(super) struct Air {
 }
 
 impl Air {
+    pub fn couple(&mut self, velocity: &Field, load: &mut Field, lid: f32) {
+        self.interior.couple(velocity, load, lid);
+    }
+
     pub fn new() -> Self {
         Self {
+            interior: Interior::new(),
+            // Both broad areas move on the same plate. A large arbitrary
+            // delay difference here cancels middle notes in the mono sum.
+            panel: [1.23, 1.21].map(PanelPath::new),
+            player_paths: panel_distances(PLAYER),
+            hall_paths: panel_distances(HALL),
+            ribs: Ribs::new(),
             body: std::array::from_fn(|_| Delay::new(2048)),
-            walls: LENGTHS.map(Delay::new),
-            scatter: [[31, 73, 103, 173], [31, 73, 109, 179]].map(|ns| ns.map(Delay::new)),
-            loss: [0.; 8],
-            // Low-frequency reverberation time about 1.55 s.
-            gain: LENGTHS.map(|n| (-6.908 * n as f32 * DT / 1.55).exp()),
+            local: std::array::from_fn(|_| Delay::new(256)),
+            action: std::array::from_fn(|_| Delay::new(1024)),
+            mix: [1., 0., 0.],
+            target: [1., 0., 0.],
+            room: Room::new(),
+            room_active: false,
             shaded: [0.; 2],
             air: [0.; 2],
             low: [0.; 2],
@@ -221,75 +1005,340 @@ impl Air {
         for delay in self
             .body
             .iter_mut()
-            .chain(&mut self.walls)
-            .chain(self.scatter.iter_mut().flatten())
+            .chain(&mut self.local)
+            .chain(&mut self.action)
         {
             delay.data.fill(0.);
         }
-        self.loss = [0.; 8];
+        self.mix = self.target;
+        self.interior.clear();
+        self.room.clear();
+        self.room_active = false;
+        self.ribs.clear();
+        for path in &mut self.panel {
+            path.memory.fill(0.);
+        }
         self.shaded = [0.; 2];
         self.air = [0.; 2];
         self.low = [0.; 2];
         self.slow = [0.; 2];
     }
 
-    pub fn radiate(&mut self, source: [f32; 2], lid: f32, room: f32) -> [f32; 2] {
+    pub fn listen(&mut self, position: Position, idle: bool) {
+        self.target = match position {
+            Position::Player => [1., 0., 0.],
+            Position::Strings => [0., 1., 0.],
+            Position::Hall => [0., 0., 1.],
+        };
+        if idle {
+            self.mix = self.target;
+        }
+    }
+
+    pub fn radiate(&mut self, source: Radiation, lid: f32, room: f32) -> [f32; 2] {
         let mut stereo = [0.; 2];
-        let mut reflections = [0.; 2];
-        for (ch, x) in source.into_iter().enumerate() {
+        // Crossfade complete pickups. Moving a single delay tap while a
+        // note rings would produce a glissando. Keep all paths warm.
+        for (gain, target) in self.mix.iter_mut().zip(self.target) {
+            *gain += (target - *gain) * 0.0016;
+            if (*gain - target).abs() < 0.00002 {
+                *gain = target;
+            }
+        }
+        let [player, strings, hall] = self.mix;
+        let (inside, plane) = self.interior.step(source.regions, lid);
+        let scattered = self.ribs.step(source.panel);
+        for (ch, direct) in source.panel.into_iter().enumerate() {
+            let x = 0.76 * direct + 0.26 * scattered[ch];
+            // Bearing motion reaches the rim early. The closed lid
+            // screens the iron frame, while the keybed faces the player.
+            self.action[ch].push(source.case[ch] + (0.24 + 0.76 * lid) * source.frame[ch]);
             // Radiation falls off below the first few bending modes.
-            self.low[ch] += 0.009 * (x - self.low[ch]);
+            self.low[ch] += 0.011 * (x - self.low[ch]);
             let velocity = x - self.low[ch];
             self.slow[ch] += 0.19 * (velocity - self.slow[ch]);
             // Finite radiator: a velocity term and a band-limited
             // acceleration term model direct and far-field pressure.
             let pressure = 0.87 * velocity + 0.08 * (velocity - self.slow[ch]);
-            // Upper harmonics lose energy through the covered case.
-            self.shaded[ch] += 0.062 * (pressure - self.shaded[ch]);
+            // The interior pressure reaching the aperture also contributes
+            // to the external pickups, filtered by the lid and the rim.
+            let outgoing = 0.96 * pressure + (0.035 + 0.055 * lid) * inside[ch];
+            // The lid shades the upper face. Some sound still escapes
+            // from underneath and around the rim at every frequency.
+            self.shaded[ch] += 0.083 * (outgoing - self.shaded[ch]);
             let transmitted = self.shaded[ch] * (0.76 + 0.24 * lid)
-                + (pressure - self.shaded[ch]) * (0.036 + 0.964 * lid);
-            self.air[ch] += 0.32 * (transmitted - self.air[ch]);
-            // Short lossless scattering junctions represent the spread
-            // in arrival times over the panel. Each junction splits energy
-            // between the outgoing path and a reflection back across a rib.
-            let mut wave = self.air[ch];
-            for path in &mut self.scatter[ch] {
-                let back = path.data[path.cursor];
-                let reflected = wave - 0.57 * back;
-                path.push(reflected);
-                wave = back + 0.57 * reflected;
-            }
-            self.body[ch].push(wave);
+                + (outgoing - self.shaded[ch]) * (0.28 + 0.72 * lid);
+            self.local[ch].push(0.68 * plane[ch] + 0.42 * pressure + 0.105 * scattered[ch]);
+            self.air[ch] += 0.22 * (transmitted - self.air[ch]);
+            self.body[ch].push(self.panel[ch].step(self.air[ch]));
         }
+        let mut room_drive = [0.; 2];
         for ch in 0..2 {
             let near = &self.body[ch];
             let far = &self.body[1 - ch];
+            let case = &self.action[ch];
             let side = ch as f32;
-            let direct = near.path(0.72 + 0.05 * side);
-            let bounce = near.path(1.03 + lid * (0.65 - 0.15 * side));
-            stereo[ch] =
-                0.70 * direct + (0.09 + 0.10 * lid) * bounce + 0.17 * far.path(1.28 - 0.07 * side);
-            reflections[ch] = 0.31 * near.path(3.8 + 0.74 * side)
-                + 0.24 * far.path(6.46 - 0.59 * side)
-                - 0.17 * near.path(7.35 + 1.19 * side);
+            // Effective path lengths in metres, including a lid image
+            // source. Gains include aperture, distance and mic sensitivity.
+            let panel = near.path(self.player_paths[0]);
+            let lid_wave = near.lid_image(lid, 1.31, 0.56 - 0.13 * side);
+            let bench = 0.72 * panel
+                + (0.055 + 0.078 * lid) * lid_wave
+                + 0.16 * far.path(self.player_paths[1])
+                + 0.56 * case.path(0.72 + 0.04 * side);
+            // The interior field already includes travel times from each
+            // bridge patch. Delay only the broader panel and case arrivals.
+            let distance = 0.18 - 0.015 * side;
+            let close = 0.15 * inside[ch]
+                + 0.59 * self.local[ch].path(distance)
+                + 0.04 * self.local[1 - ch].path(0.96)
+                + 0.135 * near.path(0.63 + 0.046 * side)
+                + 0.46 * case.path(0.46);
+            // In the hall, the two ears receive nearly the same panel
+            // wavefronts, with smaller interaural delays and more room.
+            let distant = 0.47 * near.path(self.hall_paths[0])
+                + 0.31 * far.path(self.hall_paths[1])
+                + (0.065 + 0.11 * lid) * near.lid_image(lid, 4.52, 0.62 - 0.17 * side)
+                + 0.16 * case.path(4.63);
+            stereo[ch] = player * bench + strings * close + hall * distant;
+            // The room is excited by the instrument independent of the
+            // pickup. Switching positions cannot erase or re-excite a tail.
+            room_drive[ch] = self.body[ch].tap(1) + 0.31 * self.action[ch].tap(1);
         }
-        let mut sum = 0.;
-        for (i, wall) in self.walls.iter().enumerate() {
-            let echo = wall.data[wall.cursor];
-            self.loss[i] += 0.57 * (echo - self.loss[i]);
-            sum += self.loss[i];
+        if room == 0. {
+            if self.room_active {
+                self.room.clear();
+                self.room_active = false;
+            }
+            return stereo;
         }
-        // Householder reflection, then a lossy round trip.
-        for i in 0..8 {
-            let ch = i & 1;
-            let polarity = if (i & 2) == 0 { 1. } else { -1. };
-            let drive = stereo[ch] * 0.56 * polarity;
-            self.walls[i].push(drive + self.gain[i] * (0.25 * sum - self.loss[i]));
-            reflections[ch] += self.loss[i] * if i < 4 { 0.51 } else { -0.51 };
-        }
-        for i in 0..2 {
-            stereo[i] += room * reflections[i];
+        self.room_active = true;
+        let reflections = self.room.step(room_drive, self.mix);
+        for ch in 0..2 {
+            stereo[ch] += room * reflections[ch];
         }
         stereo
+    }
+}
+
+#[cfg(test)]
+mod interior_tests {
+    use super::*;
+
+    #[test]
+    fn midrange_pressure_survives_a_mono_sum() {
+        let mut air = Air::new();
+        for position in [Position::Player, Position::Hall] {
+            air.listen(position, true);
+            for hz in [330., 440., 660.] {
+                air.clear();
+                let (mut mono, mut stereo) = (0., 0.);
+                for i in 0..RATE / 8 {
+                    let source = Radiation {
+                        panel: [(TAU * hz * i as f32 * DT).sin(); 2],
+                        regions: [0.; BRIDGE.len()],
+                        case: [0.; 2],
+                        frame: [0.; 2],
+                    };
+                    let [l, r] = air.radiate(source, 1., 0.);
+                    if i >= RATE / 16 {
+                        mono += ((l + r) * 0.5).powi(2);
+                        stereo += (l * l + r * r) * 0.5;
+                    }
+                }
+                assert!(mono > 0.5 * stereo, "{position:?} at {hz} Hz");
+            }
+        }
+    }
+
+    #[test]
+    fn patch_arrivals_follow_distance_and_stereo_orientation() {
+        let mut field = Interior::new();
+        for (i, [x, y]) in BRIDGE.into_iter().enumerate() {
+            field.clear();
+            let mut first = [usize::MAX; 2];
+            let mut source = [0.; BRIDGE.len()];
+            source[i] = 1.;
+            let (_, plane) = field.step(source, 1.);
+            assert!((plane[0].hypot(plane[1]) - 1.).abs() < 1e-6);
+            for sample in 1..256 {
+                let (wave, _) = field.step([0.; BRIDGE.len()], 1.);
+                for ch in 0..2 {
+                    if wave[ch] != 0. {
+                        first[ch] = first[ch].min(sample);
+                    }
+                }
+            }
+            for (ch, [u, v, h]) in INSIDE.into_iter().enumerate() {
+                let path = (x - u).hypot(y - v).hypot(h);
+                let seconds = (first[ch] + 1) as f32 * DT;
+                assert!((seconds - path / 343.).abs() <= DT);
+            }
+            assert_eq!(first[0] < first[1], plane[0] > plane[1]);
+        }
+    }
+
+    #[test]
+    fn lid_changes_reflected_arrival_without_moving_the_direct_wave() {
+        let mut field = Interior::new();
+        let response = [0., 0.5, 1.].map(|lid| {
+            field.clear();
+            let mut samples = [0.; 384];
+            for (n, sample) in samples.iter_mut().enumerate() {
+                let mut source = [0.; BRIDGE.len()];
+                source[5] = if n == 0 { 1. } else { 0. };
+                *sample = field.step(source, lid).0[1];
+            }
+            samples
+        });
+        let [closed, half, open] = response;
+        assert!(closed[..36].iter().any(|x| x.abs() > 0.25));
+        assert_eq!(closed[..36], open[..36]);
+        let first_difference = |a: &[f32], b: &[f32]| {
+            a.iter()
+                .zip(b)
+                .position(|(x, y)| (x - y).abs() > 0.01)
+                .unwrap()
+        };
+        assert!(first_difference(&closed, &open) < first_difference(&half, &open));
+    }
+
+    #[test]
+    fn cavity_loses_energy_throughout_lid_travel_and_resets() {
+        let mut field = Interior::new();
+        // Check while the mode energies are above f32 subnormal range.
+        let mut previous = f32::MAX;
+        for i in 0..RATE / 16 {
+            let lid = ((i % 271) as f32 / 135. - 1.).abs();
+            let mut source = [0.; BRIDGE.len()];
+            if i == 0 {
+                source[3] = 1.;
+            }
+            let mut reaction = [0.; BRIDGE.len()];
+            field.couple(&source, &mut reaction, lid);
+            let energy: f32 = field.modes.iter().map(|m| m.p * m.p + m.v * m.v).sum();
+            assert!(energy <= previous, "frame {i}: {previous} to {energy}");
+            if i == 0 {
+                assert!(energy > 0.);
+                assert!(reaction[3] < 0.);
+            }
+            previous = energy;
+        }
+        assert!(previous < 1e-16);
+        field.step([1.; BRIDGE.len()], 0.);
+        field.clear();
+        for _ in 0..512 {
+            assert_eq!(field.step([0.; BRIDGE.len()], 0.), ([0.; 2], [0.; 2]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plate_paths_arrive_after_local_motion_and_die_away() {
+        let mut ribs = Ribs::new();
+        let mut bins = [0.; 10];
+        for i in 0..RATE {
+            let impulse = if i == 0 { 1. } else { 0. };
+            let [l, r] = ribs.step([impulse, 0.]);
+            if i < 90 {
+                assert_eq!([l, r], [0., 0.]);
+            }
+            bins[i / (RATE / 10)] += l * l + r * r;
+        }
+        assert!(bins[0] > 0.01 && bins[1] > 0.);
+        // The final 100 ms should be at least 90 dB below the first.
+        assert!(bins[9] < bins[0] * 1e-9, "{bins:?}");
+    }
+
+    #[test]
+    fn dry_room_sleeps_and_does_not_replay_an_old_tail() {
+        assert_eq!(crate::Settings::default().room, 0.);
+        let mut air = Air::new();
+        let silent = || Radiation {
+            regions: [0.; 8],
+            panel: [0.; 2],
+            case: [0.; 2],
+            frame: [0.; 2],
+        };
+        air.radiate(silent(), 1., 0.);
+        assert_eq!(air.room.sources[0].cursor, 0);
+        air.radiate(silent(), 1., 1.);
+        air.room.step([1., 1.], air.mix);
+        air.radiate(silent(), 1., 0.);
+        for _ in 0..RATE / 5 {
+            assert_eq!(air.radiate(silent(), 1., 1.), [0.; 2]);
+        }
+    }
+
+    #[test]
+    fn room_scattering_preserves_energy_and_all_paths_are_lossy() {
+        for input in 0..16 {
+            let mut x = [0.; 16];
+            x[input] = 1.;
+            Room::scatter(&mut x);
+            assert_eq!(x.iter().map(|v| v * v).sum::<f32>(), 1.);
+            Room::scatter(&mut x);
+            assert_eq!(x[input], 1.);
+        }
+        for wall in Room::new().walls {
+            let t = wall.path.data.len() as f32 * DT;
+            assert!(wall.pole > 0. && wall.pole < 1.);
+            for (hz, target) in [(0., 1.33), (6000., 0.64)] {
+                let p = wall.pole;
+                let response =
+                    wall.gain * (1. - p) / (1. + p * p - 2. * p * (TAU * hz * DT).cos()).sqrt();
+                let seconds = -3. * t / response.log10();
+                assert!((seconds - target).abs() < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn room_impulse_arrives_after_direct_sound_and_decays() {
+        for (mix, metres) in [
+            ([1., 0., 0.], 1.08),
+            ([0., 1., 0.], 0.36),
+            ([0., 0., 1.], 4.28),
+        ] {
+            let mut r = Room::new();
+            let mut energy = [0.; 20];
+            let mut first = None;
+            for i in 0..2 * RATE {
+                let [l, r] = r.step(if i == 0 { [1., 0.] } else { [0.; 2] }, mix);
+                let power = l * l + r * r;
+                if power > 0. {
+                    first.get_or_insert(i);
+                }
+                energy[i / (RATE / 10)] += power;
+            }
+            assert!(first.unwrap() as f32 > metres * RATE as f32 / 343.);
+            assert!(energy[0] > 0.001 && energy[3] > 0.);
+            let rt = 60. * 0.7 / (10. * (energy[2] / energy[9]).log10());
+            eprintln!("Estimated room decay {rt:.2} s");
+            assert!((0.9..1.45).contains(&rt));
+            assert!(energy[19] < energy[0] * 1e-8);
+        }
+    }
+
+    #[test]
+    fn dry_pickup_cannot_hear_the_room_delay_lines() {
+        let mut a = Air::new();
+        let mut b = Air::new();
+        for i in 0..RATE / 4 {
+            if i == 0 {
+                a.room.step([1., 1.], [1., 0., 0.]);
+            }
+            let source = || Radiation {
+                regions: [0.; 8],
+                panel: if i == 0 { [1., 0.] } else { [0.; 2] },
+                case: [0.; 2],
+                frame: [0.; 2],
+            };
+            assert_eq!(a.radiate(source(), 1., 0.), b.radiate(source(), 1., 0.));
+        }
     }
 }

@@ -60,6 +60,22 @@ struct Callback {
     context: *mut Context,
 }
 
+// CoreAudio/HostTime.h uses the same clock as CoreMIDI. A Rust Instant
+// has no public mapping to its ticks. These two real-time-safe queries
+// take no pointers and have no caller preconditions.
+#[link(name = "CoreAudio", kind = "framework")]
+unsafe extern "C" {
+    safe fn AudioGetCurrentHostTime() -> u64;
+    safe fn AudioGetHostClockFrequency() -> f64;
+}
+
+pub(super) fn host_clock() -> (u64, f64) {
+    (
+        AudioGetCurrentHostTime(),
+        openps::RATE as f64 / AudioGetHostClockFrequency(),
+    )
+}
+
 #[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
     fn AudioComponentFindNext(previous: Unit, description: *const Component) -> Unit;

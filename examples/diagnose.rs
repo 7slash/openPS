@@ -1,0 +1,293 @@
+//! Repeatable offline measurements. No device, reference recording, or GUI.
+#![forbid(unsafe_code)]
+use openps::{HIGH, LOW, Piano, Position, RATE, Settings};
+use std::f64::consts::TAU;
+
+fn energy(frames: &[[f32; 2]]) -> f64 {
+    frames.iter().flatten().map(|&x| f64::from(x).powi(2)).sum()
+}
+
+fn db(value: f64) -> f64 {
+    10. * value.max(1e-20).log10()
+}
+
+// In-place radix-2 FFT for the measurement window only.
+const N: usize = 32768;
+fn spectrum(samples: &mut [(f64, f64)]) {
+    for i in 0..N {
+        let j = i.reverse_bits() >> (usize::BITS - N.ilog2());
+        if j > i {
+            samples.swap(i, j);
+        }
+    }
+    let mut half = 1;
+    while half < N {
+        for i in 0..half {
+            let (s, c) = (TAU * i as f64 / (2 * half) as f64).sin_cos();
+            for j in (i..N).step_by(half * 2) {
+                let (r, t) = samples[j];
+                let (a, b) = samples[j + half];
+                let (x, y) = (a * c - b * s, b * c + a * s);
+                samples[j] = (r + x, t + y);
+                samples[j + half] = (r - x, t - y);
+            }
+        }
+        half *= 2;
+    }
+}
+
+fn measure(onset: &[[f32; 2]], bins: &mut [(f64, f64)], mut visit: impl FnMut(f64, f64)) {
+    for ch in 0..2 {
+        bins.fill((0., 0.));
+        for (i, x) in onset.iter().enumerate() {
+            let hann = 0.5 - 0.5 * (TAU * i as f64 / onset.len() as f64).cos();
+            bins[i].0 = f64::from(x[ch]) * hann;
+        }
+        spectrum(bins);
+        for (i, &(re, im)) in bins[..N / 2].iter().enumerate() {
+            visit(i as f64 * RATE as f64 / N as f64, re * re + im * im);
+        }
+    }
+}
+
+// Compare the first 90 ms of quiet, medium and loud treble notes. Exclude
+// the first 10 ms of travel, and allow for stretch and inharmonicity.
+fn treble() {
+    let mut piano = Piano::new();
+    let mut signal = vec![[0.; 2]; RATE / 10];
+    let mut bins = vec![(0., 0.); N];
+    for velocity in [40, 70, 114] {
+        let mut excess = 0.;
+        let mut total = 0.;
+        let mut strongest = (f64::NEG_INFINITY, 0);
+        for note in 69..=HIGH {
+            piano.silence();
+            piano.note_on(note, velocity);
+            piano.render(&mut signal);
+            let f = 440. * ((note - 69) as f64 / 12.).exp2();
+            let mut power = 0.;
+            let mut fundamental = 0.;
+            let mut upper = 0.;
+            let mut high = 0.;
+            measure(&signal[RATE / 100..], &mut bins, |hz, e| {
+                power += e;
+                if (hz / f - 1.).abs() < 0.06 {
+                    fundamental += e;
+                }
+                if hz > 1.7 * f {
+                    upper += e;
+                }
+                if hz > 2.6 * f {
+                    high += e;
+                }
+            });
+            if note <= 93 {
+                excess += db(high / power);
+                total += 1.;
+            }
+            if note >= 84 {
+                let ratio = db(upper / fundamental);
+                if ratio > strongest.0 {
+                    strongest = (ratio, note);
+                }
+            }
+        }
+        println!(
+            "Velocity {velocity}   MIDI 69–93 mean above 2.6 × pitch {:+.1} dB   C6–C8 strongest overtones relative to fundamental {:+.1} dB at MIDI {}",
+            excess / total,
+            strongest.0,
+            strongest.1
+        );
+    }
+}
+
+// Keep the previous vibration alive for the next strike. Each row includes
+// two quiet, two medium and three hard blows, spaced 175 ms apart.
+fn repeats() {
+    let mut piano = Piano::new();
+    let mut signal = vec![[0.; 2]; RATE * 175 / 1000];
+    let mut bins = vec![(0., 0.); N];
+    println!("Repeated notes, H2/H3/H4 in dB relative to H1, velocities 40 40 75 75 114 114 114");
+    for note in [77, 79, 81, 84] {
+        piano.silence();
+        let pitch = 440. * ((note - 69) as f64 / 12.).exp2();
+        print!("MIDI {note}");
+        for v in [40, 40, 75, 75, 114, 114, 114] {
+            let (held, released) = signal.split_at_mut(RATE * 7 / 60);
+            piano.note_on(note, v);
+            piano.render(held);
+            piano.note_off(note);
+            piano.render(released);
+            let mut power = [0.; 4];
+            measure(&signal[..RATE * 80 / 1000], &mut bins, |hz, energy| {
+                for (i, band) in power.iter_mut().enumerate() {
+                    let k = (i + 1) as f64;
+                    if (hz - pitch * k).abs() < 24. + 0.004 * k * k * pitch {
+                        *band += energy;
+                    }
+                }
+            });
+            let [_, h2, h3, h4] = power.map(|p| db(p / power[0]));
+            print!("   {h2:.0}/{h3:.0}/{h4:.0}");
+        }
+        println!();
+    }
+}
+
+fn bass() {
+    const EDGES: [usize; 8] = [60, 120, 240, 480, 960, 1920, 3840, 7680];
+    let mut piano = Piano::new();
+    let mut strike = vec![[0.; 2]; RATE * 46 / 100];
+    let mut gap = vec![[0.; 2]; RATE * 4 / 100];
+    let mut bins = vec![(0., 0.); N];
+    let mut average = [0.; 9];
+    for note in LOW..=46 {
+        piano.note_on(note, 116);
+        piano.render(&mut strike);
+        piano.note_off(note);
+        piano.render(&mut gap);
+        let onset = &strike[..RATE * 44 / 100];
+        let mut bands = [0.; 9];
+        measure(onset, &mut bins, |hz, energy| {
+            let band = EDGES.partition_point(|&f| (f as f64) < hz);
+            bands[band] += energy;
+        });
+        let total = bands.iter().sum::<f64>();
+        for (mean, power) in average.iter_mut().zip(bands) {
+            *mean += db(power / total) / 26.;
+        }
+    }
+    println!("A0 to B-flat 2, velocity 116, mean dB relative to full spectrum");
+    for (edges, level) in EDGES.windows(2).zip(&average[1..]) {
+        println!("{:4}–{:4} Hz   {level:5.1}", edges[0], edges[1]);
+    }
+}
+
+fn touch() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        room: 0.,
+        ..Default::default()
+    });
+    let mut signal = vec![[0.; 2]; RATE * 21 / 10];
+    println!("Strings, Room 0%, accent gain over the first 125 ms");
+    for low in [48, 60, 72, 84, 96] {
+        let mut gains = [0.; 2];
+        for note in low..low + 12 {
+            let levels = [95, 110, 127].map(|velocity| {
+                piano.silence();
+                piano.note_on(note, velocity);
+                let onset = &mut signal[..RATE / 8];
+                piano.render(onset);
+                db(energy(onset))
+            });
+            for i in 0..2 {
+                gains[i] += (levels[2] - levels[i]) / 12.;
+            }
+        }
+        println!(
+            "  MIDI {low}–{}   95 to 127 {:+.1} dB   110 to 127 {:+.1} dB",
+            low + 11,
+            gains[0],
+            gains[1]
+        );
+    }
+    println!("Held at velocity 85, 100 ms windows relative to the first 100 ms");
+    for note in [48, 60, 64, 69, 74, 79, 84, 96] {
+        piano.silence();
+        piano.note_on(note, 85);
+        piano.render(&mut signal);
+        let window = |i: usize| db(energy(&signal[i * RATE / 10..(i + 1) * RATE / 10]));
+        let [half, one, two] = [5, 10, 20].map(|i| window(i) - window(0));
+        println!("  MIDI {note}   0.5 s {half:5.1} dB   1 s {one:5.1} dB   2 s {two:5.1} dB");
+    }
+}
+
+// Cancellation and recovery of the unison can sound like a short sustain.
+// Track the largest rise from any previous 100 ms window after 0.5 s.
+// This is a comparison between builds, not a target of perfectly flat decay.
+fn aftersound() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        ..Settings::default()
+    });
+    let mut signal = vec![[0.; 2]; RATE * 5];
+    let mut rises = Vec::new();
+    for note in 60..=96 {
+        piano.silence();
+        piano.note_on(note, 120);
+        piano.render(&mut signal);
+        let mut minimum = f64::INFINITY;
+        let mut rise = 0_f64;
+        for window in signal[RATE / 2..].chunks(RATE / 10) {
+            let level = db(energy(window));
+            rise = rise.max(level - minimum);
+            minimum = minimum.min(level);
+        }
+        rises.push(rise);
+    }
+    rises.sort_by(f64::total_cmp);
+    println!(
+        "Strings, C4–C7 held 5 s at 120, median recovery {:.1} dB, {} of {} keys regained at least 6 dB",
+        rises[rises.len() / 2],
+        rises.iter().filter(|&&r| r >= 6.).count(),
+        rises.len()
+    );
+}
+
+fn sweep(position: Position) {
+    let mut piano = Piano::new();
+    let mut dry = vec![[0.; 2]; RATE / 3];
+    let mut wet = dry.clone();
+    let mut changes = Vec::new();
+    let mut levels = [[0.; 3]; 3];
+    for note in LOW..=HIGH {
+        for (room, b) in [(0., &mut dry), (0.46, &mut wet)] {
+            piano.silence();
+            piano.configure(Settings {
+                position,
+                room,
+                ..Default::default()
+            });
+            piano.note_on(note, 80);
+            piano.render(b);
+        }
+        changes.push(db(energy(&wet) / energy(&dry)));
+        let group = match note {
+            ..=47 => 0,
+            48..=83 => 1,
+            _ => 2,
+        };
+        let rms_db = |b: &[[f32; 2]]| db(energy(b) / (2 * b.len()) as f64);
+        levels[group][0] += rms_db(&dry[..RATE * 3 / 100]);
+        levels[group][1] += rms_db(&dry[RATE / 5..RATE * 3 / 10]);
+        levels[group][2] += 1.;
+    }
+    let n = changes.len() as f64;
+    let mean = changes.iter().sum::<f64>() / n;
+    let variance = changes.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
+    println!(
+        "{position:?}   Room 0% to 46% level change {mean:+.2} dB, standard deviation {:.2} dB",
+        variance.sqrt()
+    );
+    for (range, [hit, ring, count]) in ["21–47", "48–83", "84–108"].iter().zip(levels) {
+        println!(
+            "  MIDI {range:6}   dry onset {:5.1} dBFS   sustain {:5.1} dBFS",
+            hit / count,
+            ring / count
+        );
+    }
+}
+
+fn main() {
+    touch();
+    aftersound();
+    bass();
+    treble();
+    repeats();
+    for position in [Position::Player, Position::Strings, Position::Hall] {
+        sweep(position);
+    }
+}

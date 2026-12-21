@@ -7,32 +7,50 @@ mod ui;
 mod window;
 
 use crate::input;
-use openps::{Piano, Settings};
+use openps::{Piano, Position, Settings};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 static CONTROLS: AtomicU64 = AtomicU64::new(0);
 static PEAK: AtomicU32 = AtomicU32::new(0);
 
-fn set(s: Settings) {
-    let mut packed = 0;
+// A single snapshot per audio buffer. Each normalized value fits in
+// 14 bits (0..=10_000), leaving space for the pickup selector.
+fn pack(s: Settings) -> u64 {
+    let mut packed = match s.position {
+        Position::Player => 0,
+        Position::Strings => 1,
+        Position::Hall => 2,
+    };
     for f in [s.lid, s.felt, s.room, s.volume] {
-        packed = (packed << 16) | (f * 10_000.).round() as u64;
+        packed = (packed << 14) | (f * 10_000.).round() as u64;
     }
-    CONTROLS.store(packed, Relaxed);
+    packed
 }
 
-fn render(piano: &mut Piano, buffer: &mut [[f32; 2]]) {
-    let packed = CONTROLS.load(Relaxed);
+fn unpack(packed: u64) -> Settings {
     let [lid, felt, room, volume] =
-        [48, 32, 16, 0].map(|shift| ((packed >> shift) & 0xffff_u64) as f32 / 10_000.);
-    piano.configure(Settings {
+        [42, 28, 14, 0].map(|shift| ((packed >> shift) & 0x3fff_u64) as f32 / 10_000.);
+    Settings {
+        position: match packed >> 56 {
+            1 => Position::Strings,
+            2 => Position::Hall,
+            _ => Position::Player,
+        },
         lid,
         felt,
         room,
         volume,
-    });
-    input::drain(piano);
-    piano.render(buffer);
+    }
+}
+
+fn set(s: Settings) {
+    CONTROLS.store(pack(s), Relaxed);
+}
+
+fn render(piano: &mut Piano, buffer: &mut [[f32; 2]]) {
+    piano.configure(unpack(CONTROLS.load(Relaxed)));
+    let (now, frames_per_tick) = audio::host_clock();
+    input::render(piano, buffer, now, frames_per_tick);
     let peak = buffer
         .iter()
         .fold(0_f32, |a, [l, r]| a.max(l.abs()).max(r.abs()));
@@ -73,6 +91,25 @@ pub fn run(preview: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_snapshot_retains_pickup_and_all_four_values() {
+        for position in [Position::Player, Position::Strings, Position::Hall] {
+            let s = Settings {
+                position,
+                lid: 1.,
+                felt: 0.5,
+                room: 0.8342,
+                volume: 0.9261,
+            };
+            let r = unpack(pack(s));
+            assert_eq!(position, r.position);
+            assert_eq!(
+                [s.lid, s.felt, s.room, s.volume],
+                [r.lid, r.felt, r.room, r.volume]
+            );
+        }
+    }
 
     #[test]
     #[ignore = "uses the actual default output and CoreMIDI service, writing silence"]

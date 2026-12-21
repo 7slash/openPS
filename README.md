@@ -1,6 +1,7 @@
 # openPS
 
 A playable, sample-free concert grand in Rust. The first voicing takes the 2022 Yamaha CFX as its reference. Geometry, masses, losses and the acoustic response are estimates. See [the physical model](docs/model.md) for assumptions, equations and calibration work.
+More background in [progress and listening notes](docs/progress.md) and the [0.7 simulation audit](docs/audit.md).
 
 ## Play
 
@@ -22,11 +23,33 @@ Play a few notes and watch **MIDI in → out** in the toolbar. Drag the **MIDI c
 
 **Reset** restores the default linear response. The curve applies only to MIDI note-on velocity. It preserves releases, pedal values, minimum and maximum strikes, mouse dynamics and the computer keyboard's velocity control. It is shared across controllers and stored in `~/Library/Application Support/openPS/midi-curve` when you finish dragging.
 
+### Playing dynamics
+
+Version 0.8 models the bass and long bridges at eight locations. The strings, soundboard and air under the lid push back on each other. Try holding A4 and G5 for five seconds in Strings with Room at zero, then playing a bass octave under the sustain pedal. Repeat a note softly, then at MIDI velocities 95, 110 and 127. The hammer felt spreads under pressure and the action keeps moving between strikes. The felt control changes how the hammer compresses. The MIDI curve sets how easily you reach that range from your controller.
+
+### Listening position
+
+Use the three buttons under **Lid position**. Switch while holding a chord to hear the same strings from each position.
+
+| Position | What you hear |
+|---|---|
+| **Player** | From the bench, with nearby key and case sounds and the soundboard farther away. |
+| **Strings** (app default) | A wide pair above the strings, inside the lid. The direct sound arrives earlier and stays clear even with the lid closed. |
+| **Hall** | A pair about four metres away. A narrower image, a softer attack and stronger reflections when Room is enabled. |
+
+**Room starts at 0%** in all three positions. The dry signal includes the soundboard, case, lid and direct air paths. Turn Room up to enable the simulated room. Returning it to zero fades the reflections out and clears their history. The standalone app and its offline demo start in Strings. The Rust library retains Player as its default for existing callers.
+
+### Pedal sounds
+
+All three pedal linkages move and excite the case, even if no keys are held. Each damper can touch individual vibrating wires and lift clear again. With a continuous sustain pedal, play a low chord and slowly release the pedal through its middle range. A switch pedal sends only the endpoints, so its physical speed cannot be inferred. The on-screen latches and computer keys also send full strokes.
+
 ### Audio and MIDI
 
 The app sends stereo sound to the Mac's default audio output. The volume slider affects only openPS. The three lid positions change the direct sound and the reflected path. Hammer felt changes the strike, and Room sets the contribution of wall reflections.
 
-Plug in a MIDI controller before or during play. The host scans CoreMIDI every second and accepts notes 21–108 on all channels, with independent velocity for each strike. CC64 is continuous sustain, CC66 is sostenuto and CC67 is soft. CC120, 121 and 123 are supported. All MIDI devices and channels share one set of held notes and pedals. Unplugging a device releases the MIDI holds across devices. Keyboard and mouse holds are tracked separately. MIDI events take effect at the next audio buffer boundary.
+Plug in a MIDI controller before or during play. The host scans CoreMIDI every second and accepts notes 21–108 on all channels, with independent velocity for each strike. CC64 is continuous sustain, CC66 is sostenuto and CC67 is soft. CC120, 121 and 123 are supported. All MIDI devices and channels share one set of held notes and pedals. Unplugging a device releases the MIDI holds across devices. Keyboard and mouse holds are tracked separately.
+
+Explicit MIDI Note Off velocity sets the key return speed. A zero-velocity Note On uses a neutral release of 64. The live input queue places [timestamped packets](https://developer.apple.com/documentation/coremidi/miditimestamp) from the preceding buffer interval at corresponding frame offsets in the next block. This preserves timing within a chord at the cost of up to one buffer of extra latency. Older events and events without timestamps play at the first available frame in queue order. Future timestamps clamp to the block end. This is a live input path, with no sequencer lookahead.
 
 ## Build and test
 
@@ -44,8 +67,11 @@ cargo run --release --offline
 cargo run --release --offline -- --render demo.wav
 cargo run --release --offline -- --preview
 cargo test --offline
+cargo run --release --offline --example diagnose
 cargo clippy --offline --all-targets -- -D warnings
 ```
+
+The [diagnostic program](examples/diagnose.rs) compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. It runs offline with no audio device or reference files. See the [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
 
 The render command writes a 15-second, 48 kHz stereo PCM performance to the specified file, replacing it if it already exists. The offline path uses the portable engine. The preview command renders the window offscreen to openps-preview.png on macOS. Set OPENPS_PREVIEW to choose another path.
 
@@ -57,8 +83,8 @@ cargo test --offline --bin openps native_host_callbacks -- --ignored --nocapture
 
 ## Architecture and safety
 
-- [Piano](src/lib.rs) owns its preallocated state. Call note_on, note_off, pedal and configure between calls to render. A future plug-in host can split a block at MIDI event offsets. The current engine runs at 48 kHz. DAW wrappers, arbitrary host rates and Windows and Linux desktop hosts remain future work.
-- [String and action mechanics](src/strings.rs) and [the board and room](src/acoustics.rs) are part of the safe Rust library. The library forbids unsafe code. The [input queue](src/input.rs), [controls](src/mac/ui.rs) and [drawing of the instrument](src/mac/grand.rs) are safe Rust too.
+- [Piano](src/lib.rs) owns its preallocated state. Call note_on, note_off or note_off_with_velocity, pedal and configure between calls to render. A future plug-in host can split a block at MIDI event offsets. The current engine runs at 48 kHz. DAW wrappers, arbitrary host rates and Windows and Linux desktop hosts remain future work.
+- [String and action mechanics](src/strings.rs), [damper contact](src/strings/damper.rs), [pedal linkages](src/pedals.rs) and [the board and room](src/acoustics.rs) are part of the safe Rust library. The library forbids unsafe code. The [input queue](src/input.rs), [controls](src/mac/ui.rs) and [drawing of the instrument](src/mac/grand.rs) are safe Rust too.
 - The four native bindings in [src/mac](src/mac) are the only code that uses unsafe Rust. The standard library does not expose native windows, drawing, MIDI or audio callbacks. Direct interoperation with Apple APIs requires declaring their ABIs, sending typed Objective-C messages and borrowing OS-owned buffers. Each boundary documents its lifetime and layout assumptions. The app bundles no third-party libraries, artwork, fonts or sound assets.
 - [window.rs](src/mac/window.rs) registers an NSView on the main thread. [canvas.rs](src/mac/canvas.rs) lends a drawing context for one call and uses system UI fonts. See Apple's [Objective-C messaging](https://developer.apple.com/documentation/objectivec/objc_msgsend), [Core Graphics](https://developer.apple.com/documentation/coregraphics/cgcontext) and [Core Text](https://developer.apple.com/documentation/coretext/ctlinedraw(_:_:)) documentation.
 - [audio.rs](src/mac/audio.rs) installs the [default output Audio Unit](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/CoreAudioOverview/SystemAudioUnits/SystemAudioUnits.html), validates the stereo buffer and grants one callback access to its owned engine. [midi.rs](src/mac/midi.rs) receives [CoreMIDI event lists](https://developer.apple.com/documentation/coremidi/midieventlist) with a capture-free [Apple block](https://clang.llvm.org/docs/Block-ABI-Apple.html). The bounded input queue avoids waiting or allocating in either callback. Overflow triggers an all-sound-off reset.
