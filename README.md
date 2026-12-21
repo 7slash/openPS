@@ -71,10 +71,13 @@ cargo run --release --offline -- --concert december-light.wav
 cargo run --release --offline -- --preview
 cargo test --offline
 cargo run --release --offline --example diagnose
+cargo run --release --offline --example timing
 cargo clippy --offline --all-targets -- -D warnings
 ```
 
 The [diagnostic program](examples/diagnose.rs) compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. It runs offline with no audio device or reference files. See the [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
+
+The [timing example](examples/timing.rs) measures how long the engine takes to render 128-frame blocks after a simultaneous strike of 8, 20, 40 or 88 keys with full sustain. It reports the slowest block and how many took longer than 2.67 ms. It runs without audio hardware. Compare release builds with similar background load.
 
 The 37-second concert demo, [*December Light*](src/offline/concert.rs), is an original solo in 6/8. It uses Player, Volume 92% and Room 68%. Listen for the single-line pickup, bass and melody balance, the wider chords from 17 seconds and the una corda return at 24 seconds. The last pedal release is at 35.34 seconds. Add a number from 0 to 100 after the filename to choose a different Room setting. These settings apply only to this render. All sound comes from the piano engine.
 
