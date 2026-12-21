@@ -61,3 +61,19 @@ In Strings with Room at zero, the worst step between neighboring notes from C5 t
 In the [offline diagnostics](../examples/diagnose.rs), zero of 37 keys held at velocity 120 regained 6 dB after a dip, down from two. The median rise increased from 0.1 to 0.4 dB. At velocity 85, the energy above 1.6 times nominal pitch in C5–B5 at one second rose from −20.4 to −16.9 dB relative to the total. In C6–B6 it changed by only 0.1 dB. The largest mono loss in C6–B6 increased from 1.7 to 2.6 dB. These are trade-offs to check on speakers as well as headphones.
 
 Three release runs of the [timing example](../examples/timing.rs) on the development Mac stayed inside 2.67 ms per 128-frame block at 8, 20 and 40 simultaneous notes. With all 88 notes struck together, three of 375 blocks ran late in each run. The slowest block began 2.67 ms into the attack and took 4.61–4.69 ms. This measures rendering alone. The silent macOS callback test passed with no physical MIDI inputs connected.
+
+## December Light, soundboard and action revision
+
+Compare the sound at `bd3ffa4` with `86187d6`. The same performance and controls drive both engines. For the solo use `--concert open.wav` and `--concert closed.wav 68 0`. For the close position use `--study study.wav` with Room at zero. Match stereo RMS over each take with one gain per file. Listen first to the pickup and the arrival of the bass, then to the wider chords from 0:17 and the soft pedal at 0:24. The [model notes](model.md) describe the estimated parameters.
+
+The soundboard sums radiation from different parts of the moving plate with their own signs and travel times. An impact on the keybed, a local bridge patch and the broad panel excite different paths at the ribs. The hammer has a lighter middle register and a fast relaxation at each felt groove. The unison and duplex wires share the displacement of the bridge pins. A wider unison by itself caused six of 37 held notes to rise by at least 6 dB after a dip in a trial. A yielding support and tighter high treble spacing brought that count back to zero.
+
+### Results and trade-offs
+
+The [diagnostic](../examples/diagnose.rs) uses 100 ms level windows for the held-note check. At velocity 120, C4 through C7, the median recovery was 0.6 dB, up from 0.4 dB. Neither finished version had a recovery of 6 dB or more. At velocity 85, G5 fell 15.0 dB in the first second, compared with 12.1 dB previously. At two seconds it was down 23.0 dB, compared with 23.6 dB. The early change is audible even though the later levels are close.
+
+In Strings, mean energy above 1.6 times nominal pitch at one second increased from −7.9 to −7.4 dB relative to total energy in C4–B4. In C5–B5 it decreased from −16.9 to −18.4 dB. The worst loss to mono for C6–B6 improved from 2.6 to 2.2 dB, while C3–B3 went from 1.3 to 2.3 dB. Some high notes still have a glassy tail. These are controlled comparisons within the model. No new acoustic CFX measurements were made.
+
+### Real-time cost
+
+The [release timing test](../examples/timing.rs) uses 128 frames at 48 kHz, a 2.67 ms budget, sustain down and Room off. Across three one-second runs, no blocks ran late at eight or twenty notes. One block out of 1,125 ran late at forty simultaneous notes. With all 88 notes struck together, three blocks out of 375 ran late in each run. The longest took 4.38 ms. The silent macOS host check passed with no MIDI hardware connected. These tests leave live playing on a physical controller unverified.
