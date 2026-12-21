@@ -230,6 +230,9 @@ impl Piano {
                 keys[1] += d * load.key;
                 tension[0] += a * load.tension;
                 tension[1] += b * load.tension;
+                if load.rails[0].abs() + load.rails[1].abs() > 1e-7 {
+                    self.board.excite_keybed(index, load.rails);
+                }
                 if load.action.abs() > 1e-7 {
                     self.board.excite_case(index, load.action);
                     course.bridge.drive(&mut action, load.action);

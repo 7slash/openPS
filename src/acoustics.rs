@@ -1,4 +1,5 @@
 //! Shared bridge mobility, plate modes and acoustic radiation.
+mod keybed;
 mod surface;
 
 use super::{DT, Position, RATE};
@@ -181,6 +182,7 @@ impl Bay {
 }
 
 pub(super) struct Board {
+    keybed: keybed::Keybed,
     local: [Band<8>; 5],
     bays: [Bay; 8],
     frame: [Band; 2],
@@ -250,7 +252,7 @@ impl Board {
                 });
             }
         }
-        // Keybed and rim modes excited by the action. Effective masses,
+        // Rim and case modes excited by the action. Effective masses,
         // resonances and pickups are estimates for a braced wood case.
         let mut case = Vec::new();
         for i in 1..=CASE_MODES {
@@ -280,6 +282,7 @@ impl Board {
             })
             .collect();
         Self {
+            keybed: keybed::Keybed::new(),
             bays: std::array::from_fn(Bay::new),
             local: [
                 Band::new(286., 1.24),
@@ -310,6 +313,7 @@ impl Board {
     }
 
     pub fn clear(&mut self) {
+        self.keybed.clear();
         self.surface.clear();
         self.velocity = [0.; 8];
         self.front = [0.; 2];
@@ -347,6 +351,10 @@ impl Board {
         }
     }
 
+    pub fn excite_keybed(&mut self, key: usize, rails: [f32; 2]) {
+        self.keybed.drive(key, rails);
+    }
+
     pub fn excite_case(&mut self, key: usize, force: f32) {
         for (m, weight) in self.case.iter_mut().zip(&self.key_shapes[key]) {
             m.v += m.drive * force * weight;
@@ -381,7 +389,7 @@ impl Board {
         for (out, pressure) in radiation.iter_mut().zip(self.surface.radiate(&self.modes)) {
             *out += 30. * pressure;
         }
-        let mut case = [0.; 2];
+        let mut case = self.keybed.radiate();
         let mut frame = [0.; 2];
         let mut regions = [0.; 8];
         for m in &mut self.case {

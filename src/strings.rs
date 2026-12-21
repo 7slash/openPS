@@ -1058,6 +1058,7 @@ pub(super) struct Loads {
     pub duplex: f32,
     pub lateral: f32,
     pub tension: f32,
+    pub rails: [f32; 2],
     pub action: f32,
     pub key: f32,
 }
@@ -1515,10 +1516,15 @@ impl Course {
         loads.key = key;
         loads.bridge += tail;
         loads.bearing += cap;
-        loads.action = 2.18 * a.impact * (a.stop_rate / 0.053)
-            + 0.013 * a.shank
-            + 0.039 * flex
-            + 1.25 * a.catch_load;
+        // The front punching and backcheck drive the key frame.
+        // At the rear rail the abrupt part of the blow arrives through
+        // the shank as well as its slower motion and bending reaction.
+        let stop = 2.18 * a.impact * (a.stop_rate / 0.053) + 1.25 * a.catch_load;
+        let rail = 0.018 * a.shank + 0.20 * (reaction - a.shank) + 0.039 * flex;
+        loads.rails = [stop, rail];
+        // Less of this impact reaches the rim, with the rapid component
+        // screened out by the mounting of the action.
+        loads.action = 0.58 * (stop + 0.013 * a.shank + 0.039 * flex);
         loads
     }
 }
