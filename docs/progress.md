@@ -43,3 +43,21 @@ At velocity 120, two of the 37 held notes from C4 through C7 rose by 6 dB or mor
 ### Performance on the development Mac
 
 The release engine rendered one second at 48 kHz in 128-frame blocks with full sustain and Room off. The eight-, twenty- and forty-note cases took 0.294, 0.384 and 0.511 seconds respectively. None exceeded 2.67 ms per block in that run. With all 88 keys struck simultaneously, three of 375 blocks exceeded that budget and the slowest took 4.69 ms. Timing varies with other work on the machine. The silent native callback test passed without a physical MIDI controller attached.
+
+## December Light listening pass
+
+The engine comparison starts at `ab80ace` and ends at `f3e23b6`. The [model notes](model.md) describe the changes to hammer compression, key flexure, string vibration, the board between the ribs and damper contact. All performances use the live engine. The WAV writer only converts the output to 16-bit stereo PCM.
+
+### What to listen for
+
+- **Solo.** Render [December Light](../src/offline/concert.rs) with `--concert solo.wav`. Listen to the exposed opening, then the left hand under the melody. The loud section begins around 17 seconds. The soft pedal changes the character of the return around 24 seconds. The final chord rings into a pedal lift at 35.34 seconds. Use `--concert dry.wav 0` for the same performance with the room switched off. Both use Player at 92% volume.
+- **Close comparison.** Render `--study study.wav` on both revisions. Choose Strings and set Room to zero. Match stereo RMS over each full 19-second take with one constant gain per take. Listen to the changing colour on F5, the bass under the run at 3.2 seconds, then the rolled chords. The study has the same notes, release velocities, timings and pedals on both engines.
+- **Remaining limits.** Some exposed high notes still have a glassy, almost pure tail. The physical dimensions and contact parameters are estimates. These checks measure the behavior of the model. No individual acoustic piano was measured for this pass.
+
+### Repeatable checks
+
+In Strings with Room at zero, the worst step between neighboring notes from C5 to C7 at velocity 75 fell from 4.3 to 2.9 dB. Over the same range the largest spread within six consecutive keys fell from 5.6 to 4.7 dB. At velocity 35 that six-key spread was nearly unchanged at 6.0 and 6.1 dB. Each note started from silence and the comparison uses mean square pressure in both channels from 10 to 115 ms. The [treble run test](../tests/piano.rs) checks for broad dips that a single adjacent step can miss.
+
+In the [offline diagnostics](../examples/diagnose.rs), zero of 37 keys held at velocity 120 regained 6 dB after a dip, down from two. The median rise increased from 0.1 to 0.4 dB. At velocity 85, the energy above 1.6 times nominal pitch in C5–B5 at one second rose from −20.4 to −16.9 dB relative to the total. In C6–B6 it changed by only 0.1 dB. The largest mono loss in C6–B6 increased from 1.7 to 2.6 dB. These are trade-offs to check on speakers as well as headphones.
+
+Three release runs of the [timing example](../examples/timing.rs) on the development Mac stayed inside 2.67 ms per 128-frame block at 8, 20 and 40 simultaneous notes. With all 88 notes struck together, three of 375 blocks ran late in each run. The slowest block began 2.67 ms into the attack and took 4.61–4.69 ms. This measures rendering alone. The silent macOS callback test passed with no physical MIDI inputs connected.
