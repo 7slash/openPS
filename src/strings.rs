@@ -1933,6 +1933,34 @@ mod tests {
     }
 
     #[test]
+    fn axial_force_includes_pairs_across_modal_groups() {
+        // Put the two slopes on opposite sides of a four-lane boundary.
+        // The difference term then excites exactly the selected mode.
+        let mut keys = super::keyboard();
+        let wire = &mut keys[0].wires[0];
+        assert_eq!(wire.longitudinal.len(), 4);
+        for distance in 1..=4 {
+            wire.clear();
+            wire.modes[0].q[3] = 0.4;
+            wire.modes[1].q[distance - 1] = -0.3;
+            let x = 0.4 * wire.slopes[0][3];
+            let y = -0.3 * wire.slopes[1][distance - 1];
+            // Isolate the one-way projection from internal resonance.
+            for mode in &mut wire.longitudinal {
+                mode.pair = None;
+            }
+            let mode = &wire.longitudinal[distance - 1];
+            let expected =
+                wire.axial_gain * (x * x + y * y) + mode.pickup * mode.cos * (0.5 * x * y);
+            let actual = wire.extension_force();
+            assert!(
+                (actual - expected).abs() < 1e-5 * expected.abs(),
+                "distance {distance}"
+            );
+        }
+    }
+
+    #[test]
     fn adjacent_partials_excite_the_first_axial_mode() {
         let mut keys = super::keyboard();
         let wire = &mut keys[0].wires[0];
