@@ -1140,7 +1140,7 @@ impl Air {
             interior: Interior::new(),
             // Both broad areas move on the same plate. A large arbitrary
             // delay difference here cancels middle notes in the mono sum.
-            panel: [1.23, 1.21].map(PanelPath::new),
+            panel: [1.32, 1.30].map(PanelPath::new),
             // Shorter spread to the close pair keeps the broad wave
             // from cancelling the local rays around the top of octave 5.
             close_panel: [0.57, 0.58].map(PanelPath::new),
@@ -1233,7 +1233,10 @@ impl Air {
             // their own propagation delays. Keep those paths separate.
             let broad = self.close_panel[ch].step(0.83 * plane[ch] + 0.28 * pressure);
             self.local[ch].push(broad + 0.15 * scattered[ch]);
-            self.air[ch] += 0.22 * (transmitted - self.air[ch]);
+            // The finite emitting area softens the upper spectrum at a
+            // distance. Keep its half-power point around 4 kHz so the
+            // lid, hammer contact and string losses still set the attack.
+            self.air[ch] += 0.40 * (transmitted - self.air[ch]);
             self.body[ch].push(self.panel[ch].step(self.air[ch]));
         }
         let mut room_drive = [0.; 2];
@@ -1246,7 +1249,7 @@ impl Air {
             // source. Gains include aperture, distance and mic sensitivity.
             let panel = near.path(self.player_paths[0]);
             let lid_wave = near.lid_image(lid, 1.31, 0.56 - 0.13 * side);
-            let bench = 0.72 * panel
+            let bench = 0.64 * panel
                 + (0.055 + 0.078 * lid) * lid_wave
                 + 0.16 * far.path(self.player_paths[1])
                 + 0.56 * case.path(0.72 + 0.04 * side);
