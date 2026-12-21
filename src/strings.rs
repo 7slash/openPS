@@ -610,23 +610,35 @@ impl Wire {
     fn extension_force(&mut self) -> f32 {
         // Half the squared slope projected onto cos(k*pi*x/L). The
         // product of two cosines contributes at their sum and difference.
-        // Four neighboring differences in parallel. Sum-index terms
-        // for k <= 4 involve only the first three slopes.
+        // Accumulate four lanes independently. For each group the left
+        // factors at distances one through four straddle the previous
+        // group and this one. Start with zero slope outside the wire's
+        // modal range. The spatial mean also drives the axial force
+        // above the last audible longitudinal mode.
         let mut prev = [0_f32; 4];
-        // The spatial mean adds EA/4 times the squared slope
-        // amplitudes, even above the last audible longitudinal mode.
-        let mut mean_square = 0.;
-        let mut pairs = [0_f32; 4];
+        let mut square = [0.; 4];
+        let mut products = [[0.; 4]; 4];
         for (m, coeff) in self.modes.iter().zip(&self.slopes) {
-            for (&q, c) in m.q.iter().zip(coeff) {
-                let x = q * c;
-                mean_square += x * x;
-                for j in 0..4 {
-                    pairs[j] += prev[j] * x;
-                }
-                prev = [x, prev[0], prev[1], prev[2]];
+            let x = std::array::from_fn(|i| m.q[i] * coeff[i]);
+            for i in 0..4 {
+                square[i] += x[i] * x[i];
             }
+            let near = [
+                [prev[3], x[0], x[1], x[2]],
+                [prev[2], prev[3], x[0], x[1]],
+                [prev[1], prev[2], prev[3], x[0]],
+                prev,
+            ];
+            for (band, left) in products.iter_mut().zip(near) {
+                for i in 0..4 {
+                    band[i] += left[i] * x[i];
+                }
+            }
+            prev = x;
         }
+        let mean_square = square.iter().sum::<f32>();
+        let mut pairs = products.map(|p| p.iter().sum::<f32>());
+        // Sum-index terms for k <= 4 only involve the first three slopes.
         let slope = |j: usize| self.modes[0].q[j] * self.slopes[0][j];
         let (a, b, c) = (slope(0), slope(1), slope(2));
         pairs[1] += 0.5 * a * a;
@@ -645,17 +657,22 @@ impl Wire {
     // The impulse in advance(), contact work and the compliance calculation
     // must all use this same projection, even during partial separation.
     fn at_hammer(&mut self, area: f32) -> (f32, f32, f32) {
-        let (mut x, mut v, mut mass_sum) = (0., 0., 0.);
+        // Keep the modal lanes independent until the final reduction.
+        let (mut x, mut v, mut mass_sum) = ([0.; 4], [0.; 4], [0.; 4]);
         for (m, shape) in self.modes.iter_mut().zip(&self.patches) {
             for j in 0..4 {
                 let weight = shape.surface[j] + area * shape.widening[j];
                 m.contact[j] = weight;
-                x += weight * m.inverse_omega[j] * m.q[j];
-                v += weight * m.v[j];
-                mass_sum += weight * weight;
+                x[j] += weight * m.inverse_omega[j] * m.q[j];
+                v[j] += weight * m.v[j];
+                mass_sum[j] += weight * weight;
             }
         }
-        (x, v, mass_sum * self.inv_mass)
+        (
+            x.iter().sum(),
+            v.iter().sum(),
+            mass_sum.iter().sum::<f32>() * self.inv_mass,
+        )
     }
 
     #[inline]
