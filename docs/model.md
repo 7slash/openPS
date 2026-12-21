@@ -75,6 +75,20 @@ For such a match, remove that pair from the one-way drive before adding a separa
 
 **Acoustics.** Lid opening changes frequency-dependent transmission and path lengths. Closing the lid reduces exterior high-frequency transmission and shortens the interior reflection path. Two effective panel sources reflect once from each of six planes in a rectangular room. Travel times and spreading follow the image-source distances. A separate 16-path network with orthogonal scattering approximates late reverberation. Each path has a length-dependent loss targeting 60 dB decay in 1.33 seconds at DC and 0.64 seconds at 6 kHz, following the [frequency-dependent feedback delay network principle](https://researchportal.tuni.fi/files/22054898/2020_ICASSP_FDFDN.pdf). These times and the room geometry are design choices. Room defaults to zero. At zero, after a short fade if necessary, the engine clears and skips all wall, ceiling, floor and diffuse returns. The body and lid remain audible. A soft output limiter acts above 0.7 full scale. There is no spatial air mesh or full diffraction solver.
 
+## Pressure across the ribs and the first 32 ms
+
+The local bridge response now radiates over a strip between adjacent ribs. Each strip sums the near and far sides of a half-cosine bending profile at their respective travel times. Long waves add in phase. Short waves partially cancel, especially across the wider patches near the middle of the keyboard. A portion of the pressure still comes from the narrow region under the bridge. The rest of the panel shares the same time origin, eight frames into the strip response. The velocity fed back to the wires has no added delay. The split between local and global motion follows the reduced soundboard approach discussed by [Ege and Boutillon](https://arxiv.org/abs/1305.3057). The projected widths and relative pickup gains are estimates for this model.
+
+The opening section of `cargo run --release --offline --example diagnose` measures 31 isolated notes from C3 to F♯5. The first two columns below give the median fraction of attack energy between 3.5 and 8 kHz, expressed in dB relative to all frequencies in the first 32 ms with a Hann window. The last two columns give the unweighted stereo RMS from 80 to 180 ms. Both runs use Strings, open lid, Room at zero and Hammer felt at 50%. The changes include the felt, action and board together.
+
+| Velocity | Attack at `1f4a03e` | Revised attack | Body at `1f4a03e` | Revised body |
+|---:|---:|---:|---:|---:|
+| 46 | −30.0 dB | −40.1 dB | −36.9 dBFS | −37.6 dBFS |
+| 82 | −29.2 dB | −36.9 dB | −28.1 dBFS | −28.5 dBFS |
+| 112 | −27.1 dB | −31.3 dB | −21.3 dBFS | −21.9 dBFS |
+
+This check helps separate a change in the short, bright edge from simply turning the instrument down. It cannot establish whether the touch or timbre matches a particular piano.
+
 ## Touch and sustain in Strings
 
 Run `cargo run --release --offline --example diagnose` to measure the current engine without a MIDI controller, audio device or reference files. The touch section uses the Strings position with lid open, default felt and Room at zero. The input velocities are after any controller mapping. The first two rows average the gain in dB across the twelve pitches in each octave over the first 125 ms. The held-note rows compare 100 ms windows beginning at 1 s and at note-on, with velocity 85, key held and pedals up.

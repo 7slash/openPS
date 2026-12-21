@@ -8,6 +8,59 @@ const STEP: usize = 8;
 const FRAMES: usize = STEP * TAPS;
 const RHO: f32 = 1.2;
 
+// The local field radiates across a strip between ribs. At oblique
+// incidence, the near and far edges reach the listener at different
+// times. Integrate a half-cosine bending shape over those arrivals.
+// The centre is eight samples away to accommodate the widest strip.
+const HALF: usize = 8;
+
+pub(super) struct Strip {
+    weights: [f32; HALF + 1],
+    history: [[f32; 2]; 2 * HALF],
+}
+
+impl Strip {
+    pub fn new(projected_width: f32) -> Self {
+        let mut weights = std::array::from_fn(|i| {
+            let distance = i as f32 * 343. * DT;
+            (PI * (distance / projected_width).min(0.5)).cos().max(0.)
+        });
+        // Long waves add coherently. Retain a smaller contribution
+        // from the concentrated motion immediately under the bridge.
+        let sum = weights[0] + 2. * weights[1..].iter().sum::<f32>();
+        for w in &mut weights {
+            *w *= 0.72 / sum;
+        }
+        weights[0] += 0.28;
+        Self {
+            weights,
+            history: [[0.; 2]; 2 * HALF],
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.history.fill([0.; 2]);
+    }
+
+    // Integrate the broad and local pickups together. Symmetry lets
+    // each distance pair share a weight. Only radiation is averaged,
+    // leaving the velocity returned to the wires at the current step.
+    pub fn radiate(&mut self, input: [f32; 2]) -> [f32; 2] {
+        let mut output = self.history[HALF - 1].map(|x| self.weights[0] * x);
+        let mut near = input;
+        for i in 0..HALF {
+            let far = self.history[2 * HALF - i - 1];
+            let w = self.weights[HALF - i];
+            output[0] += w * (near[0] + far[0]);
+            output[1] += w * (near[1] + far[1]);
+            near = self.history[i];
+        }
+        self.history.copy_within(0..2 * HALF - 1, 1);
+        self.history[0] = input;
+        output
+    }
+}
+
 // One row of the Rayleigh integral. Accumulate areas at similar distances
 // into delay taps, so the audio loop never visits the quadrature grid.
 struct Emission {
@@ -22,6 +75,7 @@ pub(super) struct Surface {
     cursor: usize,
     previous: [f32; 2],
     pressure: [f32; 2],
+    centre: [[f32; 2]; HALF],
 }
 
 impl Surface {
@@ -33,6 +87,7 @@ impl Surface {
             cursor: 0,
             previous: [0.; 2],
             pressure: [0.; 2],
+            centre: [[0.; 2]; HALF],
         }
     }
 
@@ -80,6 +135,17 @@ impl Surface {
         self.cursor = 0;
         self.previous = [0.; 2];
         self.pressure = [0.; 2];
+        self.centre.fill([0.; 2]);
+    }
+
+    // Use the centre of the strip as the time origin for the rest of
+    // the panel. Otherwise in-plane motion arrives ahead of the normal
+    // motion, cancelling partials as the unisons drift apart.
+    pub fn align(&mut self, sample: [f32; 2]) -> [f32; 2] {
+        let delayed = self.centre[HALF - 1];
+        self.centre.copy_within(0..HALF - 1, 1);
+        self.centre[0] = sample;
+        delayed
     }
 
     pub fn radiate(&mut self, modes: &[Resonance<8>]) -> [f32; 2] {
@@ -119,6 +185,41 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_arrivals_preserve_long_waves_and_average_short_ones() {
+        let mut strip = Strip::new(0.086);
+        let mut panel = Surface::new();
+        let mut impulse = [0.; 2 * HALF + 1];
+        for (i, tap) in impulse.iter_mut().enumerate() {
+            let input = if i == 0 { [1., -0.5] } else { [0.; 2] };
+            let [a, b] = strip.radiate(input);
+            let centre = panel.align(input);
+            assert_eq!(centre, if i == HALF { [1., -0.5] } else { [0.; 2] });
+            assert_eq!(a, -2. * b);
+            *tap = a;
+        }
+        assert!(impulse.iter().eq(impulse.iter().rev()));
+        assert_eq!(impulse[HALF], impulse.iter().copied().fold(0., f32::max));
+        let gain = |hz: f32| {
+            impulse
+                .iter()
+                .enumerate()
+                .map(|(i, &x)| x * (TAU * hz * DT * (i as f32 - HALF as f32)).cos())
+                .sum::<f32>()
+        };
+        assert!((gain(0.) - 1.).abs() < 1e-6);
+        assert!(gain(440.) > 0.98);
+        assert!((0.2..0.5).contains(&gain(5000.)));
+        strip.radiate([1., 0.]);
+        panel.align([1., 0.]);
+        strip.clear();
+        panel.clear();
+        for _ in 0..=2 * HALF {
+            assert_eq!(strip.radiate([0.; 2]), [0.; 2]);
+            assert_eq!(panel.align([0.; 2]), [0.; 2]);
+        }
+    }
 
     #[test]
     fn reflected_lobes_keep_their_sign_and_travel_time() {

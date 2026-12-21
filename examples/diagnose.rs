@@ -163,6 +163,47 @@ fn bass() {
     }
 }
 
+// One score in the startup pickup. Separate the attack's spectral
+// balance from the volume of the underlying note after it settles.
+fn attacks() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        ..Default::default()
+    });
+    let mut signal = vec![[0.; 2]; RATE * 18 / 100];
+    let mut bins = vec![(0., 0.); N];
+    println!("Dry Strings, MIDI 48–78, median first 32 ms band fractions and 80–180 ms body");
+    for velocity in [46, 82, 112] {
+        let mut results = [Vec::new(), Vec::new(), Vec::new()];
+        for note in 48..=78 {
+            piano.silence();
+            piano.note_on(note, velocity);
+            piano.render(&mut signal);
+            let (mut total, mut mid, mut high) = (0., 0., 0.);
+            measure(&signal[..RATE * 32 / 1000], &mut bins, |hz, power| {
+                total += power;
+                if (1500.0..3500.0).contains(&hz) {
+                    mid += power;
+                } else if (3500.0..8000.0).contains(&hz) {
+                    high += power;
+                }
+            });
+            results[0].push(db(mid / total));
+            results[1].push(db(high / total));
+            let body = &signal[RATE * 8 / 100..];
+            results[2].push(db(energy(body) / (body.len() * 2) as f64));
+        }
+        let [mid, high, body] = results.map(|mut v| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        });
+        println!(
+            "  Velocity {velocity:3}   1.5–3.5 kHz {mid:5.1} dB   3.5–8 kHz {high:5.1} dB   body {body:5.1} dBFS"
+        );
+    }
+}
+
 fn touch() {
     let mut piano = Piano::new();
     piano.configure(Settings {
@@ -334,6 +375,7 @@ fn sweep(position: Position) {
 }
 
 fn main() {
+    attacks();
     touch();
     aftersound();
     colour();

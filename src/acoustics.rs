@@ -152,6 +152,7 @@ impl RibMode {
 struct Bay {
     bending: [Band<1>; 2],
     modes: [RibMode; 10],
+    strip: surface::Strip,
     exposure: f32,
     pan: [f32; 2],
 }
@@ -160,10 +161,15 @@ impl Bay {
     fn new(i: usize) -> Self {
         let span: f32 = [0.148, 0.139, 0.145, 0.132, 0.128, 0.122, 0.116, 0.111][i];
         let f = 1220. * (0.13 / span).powi(2);
+        // Effective width seen along the radiation path. The crossed
+        // strings screen the bass bridge. The short treble end of the
+        // long bridge is confined by the rim.
+        let projection = [0.35, 0.35, 0.58, 0.67, 0.67, 0.67, 0.49, 0.25][i];
         let angle = [0.30_f32, 0.46, 0.53, 0.66, 0.86, 1.02, 1.17, 1.30][i];
         Self {
             bending: [Band::new(f, 3.7), Band::new(f * 3.64, 2.3)],
             modes: std::array::from_fn(|j| RibMode::new(BRIDGE[i], f, j + 1)),
+            strip: surface::Strip::new(span * projection),
             // The crossing bass strings and plate screen the far patches.
             exposure: (0.48 - 0.86 * BRIDGE[i][1]).clamp(0., 1.),
             pan: [angle.cos(), angle.sin()],
@@ -326,6 +332,7 @@ impl Board {
             b.z2 = [0.; 8];
         }
         for bay in &mut self.bays {
+            bay.strip.clear();
             for mode in &mut bay.modes {
                 mode.velocity.z1 = [0.];
                 mode.velocity.z2 = [0.];
@@ -392,11 +399,12 @@ impl Board {
         // Blend the delayed whole-board pressure with local radiation.
         // The scale converts pascals to the relative pickup units here.
         for (out, pressure) in radiation.iter_mut().zip(self.surface.radiate(&self.modes)) {
-            *out = 1.15 * (*out + 30. * pressure);
+            *out = 1.26 * (*out + 32. * pressure);
         }
         let mut case = self.keybed.radiate();
         let mut frame = [0.; 2];
         let mut regions = [0.; 8];
+        let mut strips = [0.; 2];
         for (m, force) in self.case.iter_mut().zip(&mut self.case_force) {
             m.v += m.drive * std::mem::take(force);
             m.step(&mut case);
@@ -421,28 +429,31 @@ impl Board {
                 + 0.000_018 * second
                 + 0.000_014 * motion;
             let open = bay.exposure;
-            let rib = 0.32 * first + 0.20 * second + (0.64 + 1.74 * open) * sound;
+            let rib = 0.32 * first + 0.20 * second + (0.74 + 2.02 * open) * sound;
             let diffuse = 1.50 * low
                 + 0.78 * body
-                + 1.20 * mid
+                + 1.02 * mid
                 + 0.85 * high
-                + open * (0.31 * mid + 0.59 * high - 0.08 * body)
-                + rib;
+                + open * (0.26 * mid + 0.59 * high - 0.08 * body);
             let local = 1.10 * low
                 + 0.69 * crown
                 + 1.10 * body
-                + 1.09 * mid
+                + 0.93 * mid
                 + 1.07 * high
-                + open * (0.60 * mid + 0.79 * high - 0.27 * body)
-                + rib
-                + 3495. * response[i];
+                + open * (0.51 * mid + 0.79 * high - 0.27 * body);
+            // The resolved bending waves also radiate at the bridge
+            // itself. The rest of their pressure spreads across the bay.
+            let driven = rib + 3780. * response[i];
+            let [diffuse, local] = bay
+                .strip
+                .radiate([diffuse + 0.88 * rib, local + 0.88 * driven]);
             // Effective radiating aperture as seen from inside. The
             // bass bridge is set back under the crossing strings and
             // iron plate. The short treble end faces the open side.
             let aperture = [0.70, 0.48, 0.58, 0.84, 1., 1.12, 1.31, 1.40][i];
-            regions[i] = 0.74 * aperture * local;
-            for (out, pan) in radiation.iter_mut().zip(bay.pan) {
-                *out += 0.87 * pan * diffuse;
+            regions[i] = 0.74 * aperture * (local + 0.12 * driven);
+            for (out, pan) in strips.iter_mut().zip(bay.pan) {
+                *out += 0.87 * pan * (diffuse + 0.12 * rib);
             }
         }
         for ch in 0..2 {
@@ -451,7 +462,7 @@ impl Board {
             // opposite polarity with some overlap across the panel.
             let [bass, center, top] = self.shear.each_mut().map(|b| b.step(ch, lateral[ch]));
             self.side[ch] = 0.000_028 * bass + 0.000_030 * center + 0.000_035 * top;
-            let direct = 1.728 * (0.68 * bass + 0.84 * center + 0.94 * top);
+            let direct = 1.35 * (0.68 * bass + 0.84 * center + 0.94 * top);
             radiation[ch] += direct * if ch == 0 { 0.68 } else { -0.58 };
             radiation[1 - ch] += direct * 0.5;
             // Tension pulls along the strings and rocks the bridge.
@@ -465,10 +476,11 @@ impl Board {
             // The short spans also radiate near the capo. Use their
             // reaction as a separate acoustic source. Its gain affects
             // neither bearing mobility nor the speaking string.
-            frame[ch] = 0.09 * crossbar + 0.045 * capo + 4.0 * duplex[ch];
+            frame[ch] = 0.064 * crossbar + 0.032 * capo + 4.0 * duplex[ch];
         }
+        let plate = self.surface.align(radiation);
         Radiation {
-            panel: radiation,
+            panel: [plate[0] + strips[0], plate[1] + strips[1]],
             regions,
             case,
             frame,
@@ -1247,7 +1259,7 @@ impl Air {
         let (inside, plane) = self.interior.step(source.regions, lid);
         let scattered = self.ribs.step(&source);
         for (ch, direct) in source.panel.into_iter().enumerate() {
-            let x = 0.725 * direct + 0.25 * scattered[ch];
+            let x = 0.725 * direct + 0.27 * scattered[ch];
             // Bearing motion reaches the rim early. The closed lid
             // screens the iron frame, while the keybed faces the player.
             self.action[ch].push(source.case[ch] + (0.24 + 0.76 * lid) * source.frame[ch]);
@@ -1270,7 +1282,7 @@ impl Air {
             // the bridge. Local air rays and rim returns already carry
             // their own propagation delays. Keep those paths separate.
             let broad = self.close_panel[ch].step(0.83 * plane[ch] + 0.28 * pressure);
-            self.local[ch].push(broad + 0.24 * scattered[ch]);
+            self.local[ch].push(broad + 0.26 * scattered[ch]);
             // The finite emitting area softens the upper spectrum at a
             // distance. Keep its half-power point around 4 kHz so the
             // lid, hammer contact and string losses still set the attack.
@@ -1298,10 +1310,10 @@ impl Air {
             // comb filtering in mono. Patch rays retain their own delays.
             let distance = 0.17;
             let close = 0.126 * inside[ch]
-                + 0.59 * self.local[ch].path(distance)
-                + 0.04 * self.local[1 - ch].path(0.96)
-                + 0.12 * near.path(0.63 + 0.046 * side)
-                + 0.37 * case.path(0.46);
+                + 0.567 * self.local[ch].path(distance)
+                + 0.038 * self.local[1 - ch].path(0.96)
+                + 0.135 * near.path(0.63 + 0.046 * side)
+                + 0.325 * case.path(0.46);
             // In the hall, the two ears receive nearly the same panel
             // wavefronts, with smaller interaural delays and more room.
             let distant = 0.47 * near.path(self.hall_paths[0])
