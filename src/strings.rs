@@ -46,7 +46,7 @@ fn curve(note: u8, knots: &[(u8, f32)]) -> f32 {
 impl Scale {
     fn new(note: u8) -> Self {
         let n = note as f32 - 69.0;
-        // A narrower, lighter hammer in the tenor and middle register.
+        // A lighter hammer in the tenor and middle register.
         // Crossfade at the wound break and towards the short treble scale.
         let middle =
             ((note as f32 - 38.) / 18.).clamp(0., 1.) * ((92. - note as f32) / 17.).clamp(0., 1.);
@@ -139,9 +139,9 @@ impl Scale {
             upper_weight: ((note as f32 - 39.) / 21.).clamp(0., 1.),
             speed_ratio: mass_ratio.sqrt().recip(),
             // Relaxation stiffness in N/mm. The low-rate limit of this
-            // branch is approximately 4.5 N s/m at full contact area.
-            fibre_stiffness: 4.5 * fibre * fibre_rate() / (1000. * DT),
-            patch_ratio: 1. - 0.24 * middle,
+            // branch is approximately 5.4 N s/m at full contact area.
+            fibre_stiffness: 5.4 * fibre * fibre_rate() / (1000. * DT),
+            patch_ratio: 1. + 0.12 * middle,
             hammer_g: mass_ratio
                 * curve(
                     note,
@@ -231,7 +231,11 @@ impl Scale {
         // The separate dense core still takes over on strong strokes.
         let x = 0.86 * scale.felt_depth;
         let reference = cubic + quartic * x;
-        let stiffness_ratio = (1. + 0.16 * middle) * (1. + 0.45 * fibre);
+        // The more compliant surface lets the wire indent further. A
+        // steep jump into the dense core would produce a second sharp
+        // peak when the reflected wave arrives back at the hammer.
+        let stiffness_ratio = 1. + 0.08 * middle;
+        scale.inner_stiffness *= 1. - 0.72 * middle;
         let outer = 0.20 * middle;
         let body = 0.70 * middle;
         let remaining = 1. - outer - body;
@@ -825,8 +829,12 @@ fn fibre_rate() -> f32 {
 }
 
 fn fibre_contact(x: f32) -> (f32, f32) {
-    let area = x / (x + 0.030);
-    (x * area, area * (2. - area))
+    // Both the width in contact and the fraction of fibres carrying
+    // load grow as the groove fills. The displacement and its first
+    // two derivatives start at zero, even on a fast strike.
+    let fraction = x / (x + 0.145);
+    let area = fraction * fraction;
+    (x * area, area * (3. - 2. * fraction))
 }
 
 #[derive(Default)]
@@ -851,6 +859,7 @@ struct Action {
     stop_rate: f32,
     impact: f32,
     shank: f32,
+    flange: f32,
     bending: [Bend; 2],
     key_x: f32,
     key_speed: f32,
@@ -1362,7 +1371,8 @@ impl Course {
         let count = self.scale.count;
         let share = (felt / count as f32) * if a.shifted { 0.69 } else { 1. };
         let face = Felt {
-            fibre: self.scale.fibre_stiffness / count as f32 * if a.shifted { 0.70 } else { 1. },
+            fibre: self.scale.fibre_stiffness * (0.25 + 0.75 * felt.sqrt()) / count as f32
+                * if a.shifted { 0.70 } else { 1. },
             nap: 0.055 * (self.scale.hammer_g / 9.).powi(2),
             surface: self.scale.surface * (0.76 + 0.24 * felt.sqrt()) / count as f32,
             quadratic: self.scale.quadratic * share,
@@ -1568,10 +1578,13 @@ impl Course {
         loads.bridge += tail;
         loads.bearing += cap;
         // The front punching and backcheck drive the key frame.
-        // At the rear rail the abrupt part of the blow arrives through
-        // the shank as well as its slower motion and bending reaction.
+        // The rear rail sees the shank through the compliant flange.
+        // Compression of the joint depends on their relative motion.
+        // Feeding the raw string reaction here bypasses both members
+        // and makes the rail sound like a separate, percussive strike.
         let stop = 2.18 * a.impact * (a.stop_rate / 0.053) + 1.25 * a.catch_load;
-        let rail = 0.018 * a.shank + 0.20 * (reaction - a.shank) + 0.039 * flex;
+        a.flange += 0.15 * (a.shank - a.flange);
+        let rail = 0.015 * a.flange + 0.13 * (a.shank - a.flange) + 0.031 * flex;
         loads.rails = [stop, rail];
         // Less of this impact reaches the rim, with the rapid component
         // screened out by the mounting of the action.
@@ -1616,6 +1629,40 @@ mod action_tests {
             let deflection = 250. * DT * DT * c.inv_mass * c.force;
             assert!((c.compression - (c.gap - pad - deflection).max(0.)).abs() < 1e-6);
             assert!((felt.load(c.compression).0 - c.force).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn surface_load_develops_gradually_and_matches_the_contact_tangent() {
+        let contact = super::fibre_contact;
+        assert_eq!(contact(0.), (0., 0.));
+        // In the first 20 microns only a small fraction of the groove
+        // can support the blow. Beyond it the section progressively fills.
+        assert!(contact(0.02).1 < 0.06);
+        assert!(contact(0.5).1 > 0.75);
+        let h = 0.0001;
+        for x in [0.004, 0.02, 0.08, 0.23, 0.4, 0.7] {
+            let slope = (contact(x + h).0 - contact(x - h).0) / (2. * h);
+            assert!((slope - contact(x).1).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn the_flange_attenuates_the_shank_pulse_at_the_rail() {
+        let mut keys = keyboard();
+        for (note, velocity) in [(36, 90), (60, 48), (64, 82), (72, 112), (83, 92)] {
+            let key = &mut keys[(note - LOW) as usize];
+            key.press(velocity, false);
+            let (mut peak, mut rail) = (0_f32, 0_f32);
+            for _ in 0..720 {
+                let loads = key.step([0.; 3], 0., 1.);
+                peak = peak.max(key.action.shank);
+                rail = rail.max(loads.rails[1].abs());
+            }
+            assert!(
+                (0.005..0.08).contains(&(rail / peak)),
+                "{note}: {rail}/{peak}"
+            );
         }
     }
 

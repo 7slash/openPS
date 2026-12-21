@@ -69,12 +69,14 @@ impl Key {
             -0.82 * stop + 0.64 * catch,
             0.76 * stop + 0.27 * catch,
         ];
+        // The short lobes of the upper modes partly cancel over the
+        // radiating face. Keep the lower bending and twisting modes.
         let mut pressure = 0.;
         for ((mode, force), gain) in self
             .modes
             .iter_mut()
             .zip(drive)
-            .zip([4.1, 6.0, 16.8, 22.2, 31.5])
+            .zip([4.1, 6.0, 14.8, 13.7, 12.3])
         {
             // Catching the hammer restrains the rear of the key.
             if checked {
