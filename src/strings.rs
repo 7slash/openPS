@@ -56,12 +56,18 @@ impl Scale {
             ],
         );
         let depth = (215. / stiffness).cbrt();
+        // Long bass hammers have more yielding felt before the dense
+        // core takes the load. Keep soft blows in this outer layer,
+        // blending into the shorter crown above the bass scale break.
         let crown = curve(
             note,
             &[
-                (21, 1.),
-                (35, 0.81),
-                (48, 0.58),
+                (21, 0.15),
+                (35, 0.084),
+                (40, 0.074),
+                (44, 0.092),
+                (48, 0.220),
+                (54, 0.365),
                 (60, 0.40),
                 (68, 0.58),
                 (78, 1.10),
@@ -141,8 +147,11 @@ impl Scale {
             felt_depth: curve(
                 note,
                 &[
-                    (21, 0.468),
-                    (41, 0.536),
+                    (21, 0.765),
+                    (40, 0.938),
+                    (44, 0.890),
+                    (48, 0.790),
+                    (54, 0.605),
                     (60, 0.510),
                     (69, 0.414),
                     (77, 0.350),
@@ -155,8 +164,8 @@ impl Scale {
             inner_stiffness: curve(
                 note,
                 &[
-                    (21, 47600.),
-                    (41, 31500.),
+                    (21, 52800.),
+                    (41, 36600.),
                     (60, 38500.),
                     (69, 67200.),
                     (77, 12000.),

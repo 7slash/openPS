@@ -550,3 +550,27 @@ fn a_held_g5_no_longer_drops_out_and_surges_back() {
     assert!(window(4) > window(0) * 1e-6);
     assert!(window(4) < 2. * window(2));
 }
+
+#[test]
+fn bass_accents_change_colour_as_well_as_level() {
+    // The first difference weights short wavelengths. Divide by the
+    // signal energy before comparing a light touch with a hard blow.
+    let mut p = Piano::new();
+    let mut ratios = Vec::new();
+    for key in [28, 33, 35, 36, 38, 40, 41, 45] {
+        let [light, hard] = [55, 116].map(|v| {
+            p.silence();
+            p.note_on(key, v);
+            let frames = play(&mut p, RATE * 235 / 1000);
+            let ring = &frames[RATE / 100..];
+            let high = ring
+                .windows(2)
+                .map(|w| (w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2))
+                .sum::<f32>();
+            high / power(ring)
+        });
+        ratios.push(hard / light);
+    }
+    ratios.sort_by(f32::total_cmp);
+    assert!(ratios[3] > 2.3, "{ratios:?}");
+}
