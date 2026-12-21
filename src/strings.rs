@@ -1,7 +1,9 @@
 //! Modal solution of a stiff string. SI units throughout, except that the
 //! felt law is expressed in millimetres to keep its coefficients readable.
+mod axial;
 mod damper;
 mod key;
+use self::axial::ResonantPair;
 use self::damper::Damper;
 use self::key::Key;
 use super::DT;
@@ -293,6 +295,7 @@ struct Modes {
 // component moves around a time-varying equilibrium, leaving a free
 // longitudinal vibration after the hammer separates.
 struct AxialMode {
+    pair: Option<ResonantPair>,
     strain: f32,
     velocity: f32,
     cos: f32,
@@ -301,10 +304,11 @@ struct AxialMode {
 }
 
 impl AxialMode {
-    fn new(hz: f32, pickup: f32) -> Self {
+    fn new(hz: f32, pickup: f32, pair: Option<ResonantPair>) -> Self {
         let (s, c) = (TAU * hz * DT).sin_cos();
         let decay = (-(5.5 + 0.002 * hz) * DT).exp();
         Self {
+            pair,
             strain: 0.,
             velocity: 0.,
             cos: c * decay,
@@ -313,12 +317,18 @@ impl AxialMode {
         }
     }
 
-    fn step(&mut self, extension: f32) -> f32 {
+    fn step(&mut self, mut extension: f32, modes: &mut [Modes]) -> f32 {
+        let mut resonant = 0.;
+        if let Some(pair) = &mut self.pair {
+            let (remove, add) = pair.step(modes, self.cos, self.sin);
+            extension -= remove;
+            resonant = add;
+        }
         let x = self.strain + extension;
         let residual = self.cos * x + self.sin * self.velocity;
         self.velocity = self.cos * self.velocity - self.sin * x;
         self.strain = residual - extension;
-        self.pickup * residual
+        self.pickup * (residual + resonant)
     }
 }
 
@@ -508,6 +518,14 @@ impl Wire {
                 }
             })
             .collect();
+        let longitudinal = (1..=4)
+            .take_while(|&k| axial_hz * (k as f32) < 11000.)
+            .map(|k| {
+                let phase = if k % 2 == 0 { 1. } else { -1. };
+                let pair = ResonantPair::find(k, axial_hz, scale.length, &modes, &slopes);
+                AxialMode::new(k as f32 * axial_hz, phase * 0.52 * YOUNG * area, pair)
+            })
+            .collect();
         Self {
             vertical_groups,
             tilt: 0.14 + 0.044 * seat,
@@ -525,13 +543,7 @@ impl Wire {
             damper_shape,
             axial_gain: 0.25 * YOUNG * area,
             slopes,
-            longitudinal: (1..=4)
-                .take_while(|&k| axial_hz * (k as f32) < 11000.)
-                .map(|k| {
-                    let phase = if k % 2 == 0 { 1. } else { -1. };
-                    AxialMode::new(k as f32 * axial_hz, phase * 0.52 * YOUNG * area)
-                })
-                .collect(),
+            longitudinal,
         }
     }
 
@@ -589,7 +601,7 @@ impl Wire {
                 .longitudinal
                 .iter_mut()
                 .zip(pairs)
-                .map(|(mode, pair)| mode.step(0.5 * pair))
+                .map(|(mode, pair)| mode.step(0.5 * pair, &mut self.modes))
                 .sum::<f32>()
     }
 
@@ -682,6 +694,9 @@ impl Wire {
             m.sin = b.sin;
         }
         for mode in &mut self.longitudinal {
+            if let Some(pair) = &mut mode.pair {
+                pair.clear();
+            }
             mode.strain = 0.;
             mode.velocity = 0.;
         }
