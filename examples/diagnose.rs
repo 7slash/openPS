@@ -204,6 +204,62 @@ fn attacks() {
     }
 }
 
+// The played fundamentals are all above 500 Hz, so repeated energy
+// below 400 Hz makes an exposed action knock easy to track. Include
+// the acoustic flight time in the window, just like a recorded attack.
+fn action_balance() {
+    let strikes = [
+        (72, 61),
+        (76, 56),
+        (76, 59),
+        (76, 66),
+        (79, 59),
+        (79, 61),
+        (79, 66),
+        (84, 63),
+        (84, 66),
+        (88, 64),
+    ];
+    let mut piano = Piano::new();
+    let mut signal = vec![[0.; 2]; RATE * 120 / 1000];
+    let mut bins = vec![(0., 0.); N];
+    println!(
+        "Room 38%, ten isolated treble strikes, median 65–400 Hz share of first 39 ms and 48–120 ms body"
+    );
+    for position in [Position::Player, Position::Strings, Position::Hall] {
+        for (label, lid) in [("closed", 0.), ("open", 1.)] {
+            let mut results = [Vec::new(), Vec::new()];
+            for (note, velocity) in strikes {
+                piano.silence();
+                piano.configure(Settings {
+                    position,
+                    room: 0.38,
+                    lid,
+                    ..Default::default()
+                });
+                piano.note_on(note, velocity);
+                piano.render(&mut signal);
+                let (mut low, mut total) = (0., 0.);
+                measure(&signal[..RATE * 39 / 1000], &mut bins, |hz, power| {
+                    total += power;
+                    if (65.0..400.0).contains(&hz) {
+                        low += power;
+                    }
+                });
+                let body = &signal[RATE * 48 / 1000..];
+                results[0].push(db(low / total));
+                results[1].push(db(energy(body) / (body.len() * 2) as f64));
+            }
+            let [low, body] = results.map(|mut v| {
+                v.sort_by(f64::total_cmp);
+                let middle = v.len() / 2;
+                0.5 * (v[middle - 1] + v[middle])
+            });
+            println!("  {position:?} {label}   low band {low:5.1} dB   body {body:5.1} dBFS");
+        }
+    }
+}
+
 fn touch() {
     let mut piano = Piano::new();
     piano.configure(Settings {
@@ -376,6 +432,7 @@ fn sweep(position: Position) {
 
 fn main() {
     attacks();
+    action_balance();
     touch();
     aftersound();
     colour();

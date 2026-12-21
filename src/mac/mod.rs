@@ -122,38 +122,66 @@ mod tests {
         let (mut recorder, mut tap) = recording::Recorder::new(Some(dir.clone()));
         let mut live = Piano::new();
         let mut offline = Piano::new();
-        let settings = crate::standalone_settings();
-        set(settings);
         input::set_curve(0);
-        offline.configure(settings);
         recorder.toggle();
         let mut expected = Vec::new();
         let mut block = [[0.; 2]; 128];
-        // Isolated attack, pedal, key release, re-strike and pedal lift.
-        // Deliberately split each time interval across callback boundaries.
-        for (status, key, value, frames) in [
-            (0x90, 60, 82, 4931),
-            (0xb0, 64, 122, 1200),
-            (0x80, 60, 73, 2830),
-            (0x90, 60, 102, 4721),
-            (0x80, 60, 49, 886),
-            (0xb0, 64, 0, 6091),
-        ] {
-            input::midi(status, key, value);
-            match status {
-                0x90 => offline.note_on(key, value),
-                0x80 => offline.note_off_with_velocity(key, value),
-                _ => offline.pedal(key, value),
+        // Switch complete pickups, then open the lid while a note is
+        // ringing. The host must capture exactly the same transitions
+        // even when MIDI events fall between callback boundaries.
+        let mut perform = |settings: Settings, events: &[(u8, u8, u8, usize)]| {
+            set(settings);
+            offline.configure(settings);
+            for &(status, key, value, frames) in events {
+                input::midi(status, key, value);
+                match status {
+                    0x90 => offline.note_on(key, value),
+                    0x80 => offline.note_off_with_velocity(key, value),
+                    _ => offline.pedal(key, value),
+                }
+                let start = expected.len();
+                expected.resize(start + frames, [0.; 2]);
+                offline.render(&mut expected[start..]);
+                for chunk in expected[start..].chunks(128) {
+                    let out = &mut block[..chunk.len()];
+                    render(&mut live, &mut tap, out);
+                    assert_eq!(out, chunk);
+                }
             }
-            let start = expected.len();
-            expected.resize(start + frames, [0.; 2]);
-            offline.render(&mut expected[start..]);
-            for chunk in expected[start..].chunks(128) {
-                let out = &mut block[..chunk.len()];
-                render(&mut live, &mut tap, out);
-                assert_eq!(out, chunk);
-            }
-        }
+        };
+        perform(
+            crate::standalone_settings(),
+            &[
+                (0x90, 60, 82, 4931),
+                (0xb0, 64, 122, 1200),
+                (0x80, 60, 73, 2830),
+                (0x90, 60, 102, 4721),
+                (0x80, 60, 49, 886),
+                (0xb0, 64, 0, 6091),
+            ],
+        );
+        let bench = Settings {
+            position: Position::Player,
+            lid: 0.,
+            room: 0.38,
+            ..Settings::default()
+        };
+        perform(
+            bench,
+            &[
+                (0x90, 72, 61, 8507),
+                (0x80, 72, 64, 6213),
+                (0x90, 79, 66, 5461),
+            ],
+        );
+        perform(
+            Settings { lid: 1., ..bench },
+            &[
+                (0x80, 79, 64, 5017),
+                (0x90, 66, 63, 2007),
+                (0x80, 66, 57, 5599),
+            ],
+        );
         recorder.finish();
         let take = std::fs::read(recorder.location().unwrap()).unwrap();
         assert_eq!(take.len(), 68 + expected.len() * 6);
