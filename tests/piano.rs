@@ -378,6 +378,29 @@ fn close_treble_remains_present_on_a_mono_speaker() {
 }
 
 #[test]
+fn close_treble_does_not_drop_out_over_a_short_run() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        ..Settings::default()
+    });
+    // A trough can span several keys without a big adjacent-key step.
+    // Allow about 6 dB across any six semitones from C5 through C7.
+    let mut levels = Vec::new();
+    for note in 72..=96 {
+        piano.silence();
+        piano.note_on(note, 75);
+        let sound = play(&mut piano, RATE * 115 / 1000);
+        levels.push(power(&sound[RATE / 100..]));
+    }
+    for (first, group) in (72..).zip(levels.windows(6)) {
+        let low = group.iter().copied().fold(f32::INFINITY, f32::min);
+        let high = group.iter().copied().fold(0., f32::max);
+        assert!(high < 4. * low, "uneven run from {first}: {group:?}");
+    }
+}
+
+#[test]
 fn adjacent_keys_have_consistent_attack_levels() {
     let mut piano = Piano::new();
     let mut previous: Option<f32> = None;

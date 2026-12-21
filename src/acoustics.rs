@@ -1141,7 +1141,9 @@ impl Air {
             // Both broad areas move on the same plate. A large arbitrary
             // delay difference here cancels middle notes in the mono sum.
             panel: [1.23, 1.21].map(PanelPath::new),
-            close_panel: [0.73, 0.756].map(PanelPath::new),
+            // Shorter spread to the close pair keeps the broad wave
+            // from cancelling the local rays around the top of octave 5.
+            close_panel: [0.57, 0.58].map(PanelPath::new),
             player_paths: panel_distances(PLAYER),
             hall_paths: panel_distances(HALL),
             ribs: Ribs::new(),
