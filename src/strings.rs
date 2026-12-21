@@ -20,6 +20,7 @@ struct Scale {
     count: usize,
     hammer_g: f32,
     speed_ratio: f32,
+    fibre_stiffness: f32,
     patch_ratio: f32,
     upper_weight: f32,
     quadratic: f32,
@@ -50,6 +51,10 @@ impl Scale {
         let middle =
             ((note as f32 - 38.) / 18.).clamp(0., 1.) * ((92. - note as f32) / 17.).clamp(0., 1.);
         let mass_ratio = 1. - 0.19 * middle;
+        // The rapid surface response is strongest in the plain wire
+        // scale. Fade into the much stiffer, shallower treble hammers.
+        let fibre =
+            ((note as f32 - 46.) / 24.).clamp(0., 1.) * ((96. - note as f32) / 12.).clamp(0., 1.);
         // Reference stiffness at the transition to hard blows.
         let stiffness = curve(
             note,
@@ -133,6 +138,9 @@ impl Scale {
             },
             upper_weight: ((note as f32 - 39.) / 21.).clamp(0., 1.),
             speed_ratio: mass_ratio.sqrt().recip(),
+            // Relaxation stiffness in N/mm. The low-rate limit of this
+            // branch is approximately 4.5 N s/m at full contact area.
+            fibre_stiffness: 4.5 * fibre * fibre_rate() / (1000. * DT),
             patch_ratio: 1. - 0.24 * middle,
             hammer_g: mass_ratio
                 * curve(
@@ -223,7 +231,7 @@ impl Scale {
         // The separate dense core still takes over on strong strokes.
         let x = 0.86 * scale.felt_depth;
         let reference = cubic + quartic * x;
-        let stiffness_ratio = 1. + 0.16 * middle;
+        let stiffness_ratio = (1. + 0.16 * middle) * (1. + 0.45 * fibre);
         let outer = 0.20 * middle;
         let body = 0.70 * middle;
         let remaining = 1. - outer - body;
@@ -792,6 +800,18 @@ impl Bend {
 // than the crown, both during the blow and after separation.
 const BACKING_RATE: f32 = 0.022;
 
+// A fast relaxing branch models the initial compaction of loose wool.
+// Each groove starts with almost no area in contact, then approaches a
+// constant incremental stiffness. Distances here are in mm.
+fn fibre_rate() -> f32 {
+    1. - (-DT / 0.000037).exp()
+}
+
+fn fibre_contact(x: f32) -> (f32, f32) {
+    let area = x / (x + 0.030);
+    (x * area, area * (2. - area))
+}
+
 #[derive(Default)]
 struct Action {
     hammer_x: f32,
@@ -799,6 +819,7 @@ struct Action {
     felt_energy: f32,
     travel: f32,
     active: bool,
+    fibre: [f32; 3],
     stress: [f32; 3],
     backing: [f32; 3],
     contact_area: [f32; 3],
@@ -909,6 +930,7 @@ struct Contact {
 }
 
 struct Felt {
+    fibre: f32,
     nap: f32,
     surface: f32,
     quadratic: f32,
@@ -945,7 +967,12 @@ impl Felt {
                 if c.gap <= 0. {
                     continue;
                 }
-                let (force, slope) = self.load(c.compression);
+                let (elastic, tangent) = self.load(c.compression);
+                // Include the instantaneous part of the relaxing branch
+                // in the Newton solve. Its history is already in stress.
+                let (x, dx) = fibre_contact(c.compression);
+                let force = elastic + self.fibre * x;
+                let slope = tangent + self.fibre * dx;
                 let inv = (1. + 250. * DT * DT * c.inv_mass * slope).recip();
                 c.intercept = ((force - stress[i]) + slope * (c.gap - c.compression)).max(0.) * inv;
                 c.slope = if c.intercept > 0. { slope * inv } else { 0. };
@@ -1318,6 +1345,7 @@ impl Course {
         let count = self.scale.count;
         let share = (felt / count as f32) * if a.shifted { 0.69 } else { 1. };
         let face = Felt {
+            fibre: self.scale.fibre_stiffness / count as f32 * if a.shifted { 0.70 } else { 1. },
             nap: 0.055 * (self.scale.hammer_g / 9.).powi(2),
             surface: self.scale.surface * (0.76 + 0.24 * felt.sqrt()) / count as f32,
             quadratic: self.scale.quadratic * share,
@@ -1346,10 +1374,13 @@ impl Course {
         }
         // Fast recovery at the felt surface and slower relaxation in
         // the fibre network below it. Only past loads enter the solve.
-        let memory = std::array::from_fn(|i| 0.25 * a.stress[i] + 0.22 * a.backing[i]);
+        let memory = std::array::from_fn(|i| {
+            0.25 * a.stress[i] + 0.22 * a.backing[i] + face.fibre * a.fibre[i]
+        });
         face.solve(&mut contacts[..struck], &memory, shared);
         for (i, c) in contacts.iter().enumerate() {
             let (elastic, _) = face.load(c.compression);
+            a.fibre[i] += fibre_rate() * (fibre_contact(c.compression).0 - a.fibre[i]);
             a.stress[i] += self.scale.relaxation * (elastic - a.stress[i]);
             a.backing[i] += BACKING_RATE * (elastic - a.backing[i]);
             a.contact_area[i] = (c.compression / (face.depth * 1.5)).min(1.);
@@ -1459,6 +1490,9 @@ impl Course {
         if self.full && (!a.active || a.travel > 0.) {
             // Recover even when the hammer is out of reach of the wire.
             a.pad_load *= 0.91;
+            for x in &mut a.fibre {
+                *x *= 1. - fibre_rate();
+            }
             for (stress, backing) in a.stress.iter_mut().zip(&mut a.backing) {
                 *stress *= 1. - self.scale.relaxation;
                 *backing *= 1. - BACKING_RATE;
@@ -1537,6 +1571,7 @@ mod action_tests {
     #[test]
     fn shared_pad_redistributes_load_and_cannot_pull_a_wire() {
         let felt = Felt {
+            fibre: 0.,
             nap: 0.05,
             surface: 12.,
             quadratic: 28.,
@@ -1565,6 +1600,42 @@ mod action_tests {
             assert!((c.compression - (c.gap - pad - deflection).max(0.)).abs() < 1e-6);
             assert!((felt.load(c.compression).0 - c.force).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn surface_fibres_resist_loading_then_relax_at_fixed_depth() {
+        let mut keys = keyboard();
+        let key = &mut keys[(72 - LOW) as usize];
+        let mut face = Felt {
+            fibre: key.scale.fibre_stiffness / 3.,
+            nap: 0.05,
+            surface: 2.,
+            quadratic: 20.,
+            cubic: 150.,
+            quartic: 800.,
+            depth: 0.4,
+            inner: 22000.,
+        };
+        let force = |face: &Felt, gap: f32, history: f32| {
+            let mut pad = [Contact {
+                gap,
+                compression: gap,
+                ..Contact::default()
+            }];
+            face.solve(&mut pad, &[face.fibre * history, 0., 0.], 0.);
+            pad[0].force
+        };
+        let x = 0.04;
+        let first = force(&face, x, 0.);
+        let mut history = 0.;
+        for _ in 0..32 {
+            history += super::fibre_rate() * (super::fibre_contact(x).0 - history);
+        }
+        let settled = force(&face, x, history);
+        assert!(first > settled && settled > 0.);
+        assert_eq!(force(&face, 0.001, history), 0.);
+        face.fibre = 0.;
+        assert!((settled - force(&face, x, 0.)).abs() < 1e-5);
     }
 
     #[test]
