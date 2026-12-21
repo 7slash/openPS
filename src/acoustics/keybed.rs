@@ -7,16 +7,25 @@ const DEPTH: usize = 5;
 const MODES: usize = ACROSS * DEPTH;
 
 pub(super) struct Keybed {
-    modes: Vec<Resonance<0>>,
-    // Front and rear driving shapes, including input mobility. Keep
-    // each key's projection contiguous for infrequent, short impulses.
-    rails: Vec<[[f32; 2]; MODES]>,
+    modes: Vec<Resonance<2>>,
+    across: Vec<[f32; ACROSS]>,
+    front: [f32; ACROSS],
+    rear: [f32; ACROSS],
 }
 
 impl Keybed {
     pub fn new() -> Self {
+        // The rectangular bending shape separates into a function of
+        // key position and a function of the depth of the loaded rail.
+        let across = (0..88)
+            .map(|index| {
+                let u = 0.066 + 0.868 * (index as f32 + 0.5) / 88.;
+                // Stiffer support towards the treble cheek.
+                let mobility = 1. - 0.60 * ((index as f32 - 50.) / 21.).clamp(0., 1.);
+                std::array::from_fn(|i| mobility * (PI * (i + 1) as f32 * u).sin())
+            })
+            .collect();
         let mut modes = Vec::with_capacity(MODES);
-        let mut rails = vec![[[0.; 2]; MODES]; 88];
         for j in 0..MODES {
             let m = 1. + (j % ACROSS) as f32;
             let n = 1. + (j / ACROSS) as f32;
@@ -41,34 +50,44 @@ impl Keybed {
                 cos: cos * decay,
                 sin: sin * decay,
                 drive,
-                shape: [],
+                shape: [0.193, 0.764].map(|v| (PI * n * v).sin()),
                 radiation,
             });
-            for (index, key) in rails.iter_mut().enumerate() {
-                let u = 0.066 + 0.868 * (index as f32 + 0.5) / 88.;
-                // Stiffer support towards the treble cheek.
-                let mobility = 1. - 0.60 * ((index as f32 - 50.) / 21.).clamp(0., 1.);
-                key[j] = [0.193, 0.764].map(|v| drive * mobility * shape(u, v));
-            }
         }
-        Self { modes, rails }
+        Self {
+            modes,
+            across,
+            front: [0.; ACROSS],
+            rear: [0.; ACROSS],
+        }
     }
 
     pub fn drive(&mut self, index: usize, [front, rear]: [f32; 2]) {
-        for (mode, [a, b]) in self.modes.iter_mut().zip(&self.rails[index]) {
-            mode.v += a * front + b * rear;
+        // Sum simultaneous keys along each rail first. Each note now
+        // drives fourteen orders, independent of the number of rows.
+        for (i, x) in self.across[index].iter().enumerate() {
+            self.front[i] += x * front;
+            self.rear[i] += x * rear;
         }
     }
 
     pub fn radiate(&mut self) -> [f32; 2] {
         let mut out = [0.; 2];
-        for mode in &mut self.modes {
-            mode.step(&mut out);
+        for row in self.modes.as_chunks_mut::<ACROSS>().0 {
+            for (i, mode) in row.iter_mut().enumerate() {
+                let [a, b] = mode.shape;
+                mode.v += mode.drive * (a * self.front[i] + b * self.rear[i]);
+                mode.step(&mut out);
+            }
         }
+        self.front.fill(0.);
+        self.rear.fill(0.);
         out
     }
 
     pub fn clear(&mut self) {
+        self.front.fill(0.);
+        self.rear.fill(0.);
         for mode in &mut self.modes {
             mode.q = 0.;
             mode.v = 0.;
@@ -79,6 +98,32 @@ impl Keybed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_keys_add_and_clearing_discards_pending_forces() {
+        let mut bed = Keybed::new();
+        let [a, b, both] = [(true, false), (false, true), (true, true)].map(|(low, high)| {
+            bed.clear();
+            if low {
+                bed.drive(17, [0.35, 0.15]);
+            }
+            if high {
+                bed.drive(62, [-0.17, 0.41]);
+            }
+            std::array::from_fn::<_, 120, _>(|_| bed.radiate())
+        });
+        for ((x, y), z) in a
+            .into_iter()
+            .flatten()
+            .zip(b.into_iter().flatten())
+            .zip(both.into_iter().flatten())
+        {
+            assert!((x + y - z).abs() < 2e-6);
+        }
+        bed.drive(32, [1., 1.]);
+        bed.clear();
+        assert_eq!(bed.radiate(), [0.; 2]);
+    }
 
     #[test]
     fn key_and_hammer_rails_excite_different_bending_shapes() {

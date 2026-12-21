@@ -194,6 +194,7 @@ pub(super) struct Board {
     pub front: [f32; 2],
     pub velocity: Field,
     case: Vec<Resonance<0>>,
+    case_force: [f32; CASE_MODES],
     key_shapes: Vec<[f32; CASE_MODES]>,
 }
 
@@ -304,6 +305,7 @@ impl Board {
             ],
             frame: [Band::new(1300., 1.1), Band::new(3420., 1.4)],
             key_shapes,
+            case_force: [0.; CASE_MODES],
             case,
             modes,
             surface,
@@ -313,6 +315,7 @@ impl Board {
     }
 
     pub fn clear(&mut self) {
+        self.case_force.fill(0.);
         self.keybed.clear();
         self.surface.clear();
         self.velocity = [0.; 8];
@@ -356,8 +359,10 @@ impl Board {
     }
 
     pub fn excite_case(&mut self, key: usize, force: f32) {
-        for (m, weight) in self.case.iter_mut().zip(&self.key_shapes[key]) {
-            m.v += m.drive * force * weight;
+        // Accumulate in a contiguous array. The modal mass only needs
+        // to be applied once to the combined force for this frame.
+        for (total, weight) in self.case_force.iter_mut().zip(&self.key_shapes[key]) {
+            *total += force * weight;
         }
     }
 
@@ -392,7 +397,8 @@ impl Board {
         let mut case = self.keybed.radiate();
         let mut frame = [0.; 2];
         let mut regions = [0.; 8];
-        for m in &mut self.case {
+        for (m, force) in self.case.iter_mut().zip(&mut self.case_force) {
+            m.v += m.drive * std::mem::take(force);
             m.step(&mut case);
         }
         for (i, bay) in self.bays.iter_mut().enumerate() {
