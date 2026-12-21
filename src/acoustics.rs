@@ -1,6 +1,9 @@
 //! Shared bridge mobility, plate modes and acoustic radiation.
+mod surface;
+
 use super::{DT, Position, RATE};
 use std::f32::consts::{PI, TAU};
+use surface::Surface;
 
 // Coordinates on an effective 1.31 x 1.90 m vibrating panel, in metres
 // from its centre. +x points towards the treble, +y towards the tail.
@@ -185,6 +188,7 @@ pub(super) struct Board {
     shear: [Band; 3],
     pub side: [f32; 2],
     modes: Vec<Resonance<8>>,
+    surface: Surface,
     pub front: [f32; 2],
     pub velocity: Field,
     case: Vec<Resonance<0>>,
@@ -194,6 +198,7 @@ pub(super) struct Board {
 impl Board {
     pub fn new() -> Self {
         let mut modes = Vec::new();
+        let mut surface = Surface::new();
         // Orthotropic plate approximation. The effective spans are shorter
         // than the case. These bending coefficients and losses are estimates.
         let (a, b) = (2.75 - 0.85, 1.60 - 0.29);
@@ -212,7 +217,7 @@ impl Board {
                 if f > 4550. {
                     continue;
                 }
-                let loss = 9.45 + 0.03213 * f;
+                let loss = 6.3 + 0.037 * f;
                 let decay = (-loss * DT).exp();
                 let (s, c) = (TAU * f * DT).sin_cos();
                 let sample = |u: f32, v: f32| (PI * m as f32 * u).sin() * (PI * n as f32 * v).sin();
@@ -224,18 +229,22 @@ impl Board {
                 // patch cancels adjacent lobes at short wavelengths.
                 // Gaussian spatial average plus a smaller local term.
                 let aperture = (-0.5 * (PI * 0.19).powi(2) * (x * x + y * y)).exp();
-                let efficiency = (3100. + 8900. * f / (f + 690.)) * (0.34 + 0.66 * aperture);
+                let efficiency = 2.4 * (3100. + 8900. * f / (f + 690.)) * (0.34 + 0.66 * aperture);
                 let radiation = [
                     efficiency * (0.27 * shape[2] + 0.73 * sample(0.63, 0.34)),
                     efficiency * (0.27 * shape[5] + 0.73 * sample(0.31, 0.67)),
                 ];
-                let mobility = 0.0002565 / (1. + (f / 590.).powf(1.25));
+                // Give each mode a mass independently of its decay rate.
+                // The bridge spreads the load over a progressively
+                // larger fraction of a wavelength at high frequency.
+                let inverse_mass = 0.018 / (1. + (f / 850.).powf(1.68));
+                surface.project(modes.len(), m, n, f, [a, b]);
                 modes.push(Resonance {
                     q: 0.,
                     v: 0.,
                     cos: decay * c,
                     sin: decay * s,
-                    drive: 2. * loss * DT * mobility,
+                    drive: DT * inverse_mass,
                     shape,
                     radiation,
                 });
@@ -257,7 +266,7 @@ impl Board {
                 v: 0.,
                 cos: c * decay,
                 sin: s * decay,
-                drive: 5700. * DT / (1. + (f / 690.).powi(2)),
+                drive: 5016. * DT / (1. + (f / 690.).powi(2)),
                 shape,
                 radiation,
             });
@@ -294,12 +303,14 @@ impl Board {
             key_shapes,
             case,
             modes,
+            surface,
             front: [0.; 2],
             velocity: [0.; 8],
         }
     }
 
     pub fn clear(&mut self) {
+        self.surface.clear();
         self.velocity = [0.; 8];
         self.front = [0.; 2];
         self.side = [0.; 2];
@@ -365,6 +376,11 @@ impl Board {
                 *v += shape * m.v;
             }
         }
+        // Blend the delayed whole-board pressure with local radiation.
+        // The scale converts pascals to the relative pickup units here.
+        for (out, pressure) in radiation.iter_mut().zip(self.surface.radiate(&self.modes)) {
+            *out += 30. * pressure;
+        }
         let mut case = [0.; 2];
         let mut frame = [0.; 2];
         let mut regions = [0.; 8];
@@ -403,14 +419,14 @@ impl Board {
                 + 1.07 * high
                 + open * (0.60 * mid + 0.79 * high - 0.27 * body)
                 + rib
-                + 4650. * response[i];
+                + 2410. * response[i];
             // Effective radiating aperture as seen from inside. The
             // bass bridge is set back under the crossing strings and
             // iron plate. The short treble end faces the open side.
             let aperture = [0.70, 0.48, 0.58, 0.84, 1., 1.12, 1.31, 1.40][i];
             regions[i] = 0.74 * aperture * local;
             for (out, pan) in radiation.iter_mut().zip(bay.pan) {
-                *out += pan * diffuse;
+                *out += 0.87 * pan * diffuse;
             }
         }
         for ch in 0..2 {
@@ -419,7 +435,7 @@ impl Board {
             // opposite polarity with some overlap across the panel.
             let [bass, center, top] = self.shear.each_mut().map(|b| b.step(ch, lateral[ch]));
             self.side[ch] = 0.000_018 * bass + 0.000_019 * center + 0.000_022 * top;
-            let direct = 1.6 * (0.68 * bass + 0.84 * center + 0.94 * top);
+            let direct = 1.728 * (0.68 * bass + 0.84 * center + 0.94 * top);
             radiation[ch] += direct * if ch == 0 { 0.68 } else { -0.58 };
             radiation[1 - ch] += direct * 0.5;
             // Tension pulls along the strings and rocks the bridge.
