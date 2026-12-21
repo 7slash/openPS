@@ -19,9 +19,12 @@ struct Scale {
     core_mm: f32,
     count: usize,
     hammer_g: f32,
+    speed_ratio: f32,
+    patch_ratio: f32,
     upper_weight: f32,
-    stiffness: f32,
-    hardening: f32,
+    quadratic: f32,
+    cubic: f32,
+    quartic: f32,
     surface: f32,
     felt_depth: f32,
     inner_stiffness: f32,
@@ -42,9 +45,12 @@ fn curve(note: u8, knots: &[(u8, f32)]) -> f32 {
 impl Scale {
     fn new(note: u8) -> Self {
         let n = note as f32 - 69.0;
-        // Effective cubic coefficient at the transition to hard blows.
-        // Blend cubic and quartic terms so a compressed crown stiffens
-        // more rapidly than an initially soft layer.
+        // A narrower, lighter hammer in the tenor and middle register.
+        // Crossfade at the wound break and towards the short treble scale.
+        let middle =
+            ((note as f32 - 38.) / 18.).clamp(0., 1.) * ((92. - note as f32) / 17.).clamp(0., 1.);
+        let mass_ratio = 1. - 0.19 * middle;
+        // Reference stiffness at the transition to hard blows.
         let stiffness = curve(
             note,
             &[
@@ -76,6 +82,8 @@ impl Scale {
                 (108, 1.),
             ],
         );
+        let cubic = 0.11 * crown * stiffness;
+        let quartic = 0.89 * crown * stiffness / depth;
         let mut scale = Self {
             wound: note <= 40,
             hz: 440.0 * (n / 12.0).exp2(),
@@ -124,10 +132,13 @@ impl Scale {
                 _ => 3,
             },
             upper_weight: ((note as f32 - 39.) / 21.).clamp(0., 1.),
-            hammer_g: curve(
-                note,
-                &[(21, 13.2), (48, 10.8), (69, 9.12), (90, 6.9), (108, 5.33)],
-            ),
+            speed_ratio: mass_ratio.sqrt().recip(),
+            patch_ratio: 1. - 0.24 * middle,
+            hammer_g: mass_ratio
+                * curve(
+                    note,
+                    &[(21, 13.2), (48, 10.8), (69, 9.12), (90, 6.9), (108, 5.33)],
+                ),
             // Surface stiffness (N/mm) after the loose fibres compress.
             surface: curve(
                 note,
@@ -177,8 +188,9 @@ impl Scale {
                     (108, 224000.),
                 ],
             ),
-            stiffness: 0.11 * crown * stiffness,
-            hardening: 0.89 * crown * stiffness / depth,
+            quadratic: 0.,
+            cubic,
+            quartic,
             // Approximate the effective contact relaxation by register.
             relaxation: 1.
                 - (-DT
@@ -206,6 +218,20 @@ impl Scale {
                 ],
             ),
         };
+        // Share the force at a working compression between three powers
+        // of x. The quadratic term lets the outer felt carry load sooner.
+        // The separate dense core still takes over on strong strokes.
+        let x = 0.86 * scale.felt_depth;
+        let reference = cubic + quartic * x;
+        let stiffness_ratio = 1. + 0.16 * middle;
+        let outer = 0.20 * middle;
+        let body = 0.70 * middle;
+        let remaining = 1. - outer - body;
+        scale.quadratic = stiffness_ratio * outer * x * reference;
+        scale.cubic = stiffness_ratio * (remaining * cubic + body * reference);
+        scale.quartic = stiffness_ratio * remaining * quartic;
+        scale.strike *= 1. + 0.08 * middle;
+        scale.relaxation *= 1. - 0.13 * middle;
         scale.retension();
         scale
     }
@@ -391,6 +417,7 @@ impl Wire {
         // A wound string also dissipates energy in the wrap. For plain
         // wire, track the bending share of each mode's elastic energy.
         let fundamental_bend = b / (1. + b);
+        let patch_scale = scale.patch_ratio * (scale.hammer_g / 10.).sqrt();
         for i in 0..192 {
             let n = (i + 1) as f32;
             let dispersion = (1. + b * n * n).sqrt();
@@ -399,7 +426,7 @@ impl Wire {
                 break;
             }
             let omega = TAU * freq;
-            let patch = 0.0016 * (scale.hammer_g / 10.).sqrt();
+            let patch = 0.0016 * patch_scale;
             let contact = (PI * n * scale.strike).sin()
                 * (-0.5 * (n * PI * patch / scale.length).powi(2)).exp();
             // Baseline losses include the fundamental. Extra dissipation
@@ -487,9 +514,10 @@ impl Wire {
         }
         let vertical_groups = modes.len();
         modes.extend(horizontal);
-        // Gaussian pressure widths from 1.6 to 4.0 mm for a 10 g hammer.
+        // The reference hammer spreads from 1.6 to 4 mm. Scale both
+        // widths together to preserve the change under compression.
         // Use the same spatial shape for each direction of vibration.
-        let width_delta = (0.0040_f32.powi(2) - 0.0016_f32.powi(2)) * scale.hammer_g / 10.;
+        let width_delta = (0.0040_f32.powi(2) - 0.0016_f32.powi(2)) * patch_scale.powi(2);
         let patches = modes
             .iter()
             .enumerate()
@@ -883,6 +911,7 @@ struct Contact {
 struct Felt {
     nap: f32,
     surface: f32,
+    quadratic: f32,
     cubic: f32,
     quartic: f32,
     depth: f32,
@@ -894,10 +923,10 @@ impl Felt {
         let nap = x / (x + self.nap);
         let deep = (x - self.depth).max(0.);
         let force = self.surface * x * nap
-            + x.powi(3) * (self.cubic + x * self.quartic)
+            + x * x * (self.quadratic + x * (self.cubic + x * self.quartic))
             + self.inner * deep.powi(3);
         let slope = self.surface * nap * (2. - nap)
-            + x * x * (3. * self.cubic + 4. * x * self.quartic)
+            + x * (2. * self.quadratic + x * (3. * self.cubic + 4. * x * self.quartic))
             + 3. * self.inner * deep * deep;
         (force, slope)
     }
@@ -1187,7 +1216,10 @@ impl Course {
         let bass = 0.24 + 4.9 * u.powf(1.55) + 0.88 * u.powi(5);
         let treble = 0.24 + 3.6 * u.powf(1.62) + 2.94 * u.powf(5.8);
         let speed = bass + self.scale.upper_weight * (treble - bass);
-        self.action.launch(speed, soft);
+        // At low effort a lighter head reaches the same kinetic energy
+        // at a higher speed. At full effort the action limits travel speed.
+        let ratio = 1. + (self.scale.speed_ratio - 1.) * (1. - u * u);
+        self.action.launch(speed * ratio, soft);
         self.key.accelerate(self.action.key_speed);
         self.damper.raise();
     }
@@ -1249,8 +1281,9 @@ impl Course {
         let face = Felt {
             nap: 0.055 * (self.scale.hammer_g / 9.).powi(2),
             surface: self.scale.surface * (0.76 + 0.24 * felt.sqrt()) / count as f32,
-            cubic: self.scale.stiffness * share,
-            quartic: self.scale.hardening * share,
+            quadratic: self.scale.quadratic * share,
+            cubic: self.scale.cubic * share,
+            quartic: self.scale.quartic * share,
             inner: self.scale.inner_stiffness * share,
             depth: self.scale.felt_depth,
         };
@@ -1469,6 +1502,7 @@ mod action_tests {
         let felt = Felt {
             nap: 0.05,
             surface: 12.,
+            quadratic: 28.,
             cubic: 120.,
             quartic: 700.,
             depth: 0.28,
@@ -1494,6 +1528,32 @@ mod action_tests {
             assert!((c.compression - (c.gap - pad - deflection).max(0.)).abs() < 1e-6);
             assert!((felt.load(c.compression).0 - c.force).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn felt_contact_shortens_with_touch_and_register() {
+        let mut keys = keyboard();
+        let mut contact_ms = |note: u8, velocity| {
+            let key = &mut keys[(note - LOW) as usize];
+            key.clear();
+            key.press(velocity, false);
+            let mut first = None;
+            let mut last = 0;
+            // Include brief separations as reflected waves cross the hammer.
+            for i in 0..720 {
+                key.step([0.; 3], 0., 1.);
+                if key.action.contact_area.iter().any(|&area| area > 0.01) {
+                    first.get_or_insert(i);
+                    last = i;
+                }
+            }
+            (last + 1 - first.unwrap()) as f32 * DT * 1000.
+        };
+        let [soft, medium, hard] = [45, 75, 120].map(|v| contact_ms(60, v));
+        assert!(soft > medium && medium > hard);
+        assert!((1.6..2.6).contains(&medium));
+        assert!(contact_ms(36, 75) > medium);
+        assert!(contact_ms(84, 75) < 0.6 * medium);
     }
 
     #[test]
