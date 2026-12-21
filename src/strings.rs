@@ -366,13 +366,9 @@ impl Wire {
         let center = scale.strike + 0.055;
         let mut damper_shape = [[0.; 4]; 3];
         let axial_hz = (YOUNG * area / density).sqrt() / (2. * scale.length);
-        // The wrap adds internal friction, particularly at short
-        // wavelengths. The quadratic term dominates in the high tail.
-        let (excess_loss, bending_loss) = if scale.wound {
-            (0.135, 8.5e-7)
-        } else {
-            (0.24, 1.05e-7)
-        };
+        // A wound string also dissipates energy in the wrap. For plain
+        // wire, track the bending share of each mode's elastic energy.
+        let fundamental_bend = b / (1. + b);
         for i in 0..192 {
             let n = (i + 1) as f32;
             let dispersion = (1. + b * n * n).sqrt();
@@ -384,19 +380,24 @@ impl Wire {
             let patch = 0.0016 * (scale.hammer_g / 10.).sqrt();
             let contact = (PI * n * scale.strike).sin()
                 * (-0.5 * (n * PI * patch / scale.length).powi(2)).exp();
-            // Frequency-dependent losses in addition to energy leaving via the bridge.
-            let loss = 0.15
-                + 0.00021 * hz
-                + 0.00012 * freq
-                + 5.0e-8 * hz * hz
-                + excess_loss
-                    * (bending_loss * (freq * freq - hz * hz)
+            // Baseline losses include the fundamental. Extra dissipation
+            // from flexing steel is proportional to the bending energy
+            // fraction EI k² / (T + EI k²), with an estimated loss angle.
+            // Count only the increase above mode one. The two ends also
+            // shed energy through the explicitly coupled supports.
+            let baseline = 0.15 + 0.00021 * hz + 0.00012 * freq + 5.0e-8 * hz * hz;
+            let bend = b * n * n / (1. + b * n * n);
+            let extra = if scale.wound {
+                0.135
+                    * (8.5e-7 * (freq * freq - hz * hz)
                         + 0.012 * (n - 1.).powf(1.21)
-                        + 0.00084 * (freq - hz));
-            // Short speaking lengths lose energy from upper partials quickly.
-            let termination = ((hz - 280.) / 600.).clamp(0., 1.);
-            let loss = loss + termination * (0.00063 * (freq - hz) + 1.2e-7 * (freq - hz).powi(2));
-            let loss = loss * (1. + 0.12 * seat);
+                        + 0.00084 * (freq - hz))
+            } else {
+                PI * freq * 0.0016 * (bend - fundamental_bend)
+                    + 0.00014 * (freq - hz)
+                    + 0.00288 * (n - 1.).powf(1.21)
+            };
+            let loss = (baseline + extra) * (1. + 0.12 * seat);
             let decay = (-loss * DT).exp();
             let (s, c) = (omega * DT).sin_cos();
             let j = i % 4;

@@ -224,6 +224,52 @@ fn held_notes_keep_ringing_past_the_first_second() {
     }
 }
 
+// Sum both channels in a small band, allowing for inharmonicity and
+// tuning stretch. The bin spacing is set by the window length.
+fn band(window: &[[f32; 2]], center: f32) -> f32 {
+    let mut sum = 0.;
+    for offset in -3..=5 {
+        let hz = center + offset as f32 * RATE as f32 / window.len() as f32;
+        let mut bins = [[0.; 2]; 2];
+        for (i, frame) in window.iter().enumerate() {
+            let phase = std::f32::consts::TAU * i as f32;
+            let w = 0.5 - 0.5 * (phase / window.len() as f32).cos();
+            let (s, c) = (phase * hz / RATE as f32).sin_cos();
+            for (bin, sample) in bins.iter_mut().zip(frame) {
+                bin[0] += w * sample * c;
+                bin[1] += w * sample * s;
+            }
+        }
+        sum += bins.iter().flatten().map(|x| x * x).sum::<f32>();
+    }
+    sum
+}
+
+#[test]
+fn held_treble_keeps_colour_as_the_fundamental_decays() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        ..Settings::default()
+    });
+    let mut changes = Vec::new();
+    for note in [76, 79, 81, 84, 86, 88, 91] {
+        piano.silence();
+        piano.note_on(note, 85);
+        let signal = play(&mut piano, RATE * 112 / 100);
+        let pitch = 440. * ((note - 69) as f32 / 12.).exp2();
+        let ratio = |start| {
+            let window = &signal[start..start + RATE * 12 / 100];
+            band(window, 2. * pitch) / band(window, pitch)
+        };
+        changes.push(10. * (ratio(RATE) / ratio(RATE / 100)).log10());
+    }
+    // Individual unisons beat. Check a typical key rather than insisting
+    // that every second partial follow the same envelope.
+    changes.sort_by(f32::total_cmp);
+    assert!((-11.0..0.).contains(&changes[3]), "{changes:?}");
+}
+
 #[test]
 fn hard_restrikes_bring_out_the_third_partial() {
     let mut piano = Piano::new();
@@ -239,25 +285,7 @@ fn hard_restrikes_bring_out_the_third_partial() {
             // Integrate a narrow band around each partial using an 80 ms
             // Hann window. The ratio cancels any change in master gain.
             let onset = &hit[..RATE * 80 / 1000];
-            let band = |center: f32| {
-                let mut sum = 0.;
-                for offset in -3..=5 {
-                    let hz = center + offset as f32 * RATE as f32 / onset.len() as f32;
-                    let mut bins = [[0.; 2]; 2];
-                    for (i, frame) in onset.iter().enumerate() {
-                        let phase = std::f32::consts::TAU * i as f32;
-                        let w = 0.5 - 0.5 * (phase / onset.len() as f32).cos();
-                        let (s, c) = (phase * hz / RATE as f32).sin_cos();
-                        for (bin, sample) in bins.iter_mut().zip(frame) {
-                            bin[0] += w * sample * c;
-                            bin[1] += w * sample * s;
-                        }
-                    }
-                    sum += bins.iter().flatten().map(|x| x * x).sum::<f32>();
-                }
-                sum
-            };
-            ratios.push(band(3. * pitch) / band(pitch));
+            ratios.push(band(onset, 3. * pitch) / band(onset, pitch));
         }
         let medium = (ratios[2] + ratios[3]) / 2.;
         let hard = ratios[4..].iter().sum::<f32>() / 3.;
