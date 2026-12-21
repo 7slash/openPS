@@ -192,11 +192,11 @@ fn score() -> Vec<(usize, Event)> {
     events
 }
 
-pub fn study(path: &Path, room: u8) -> io::Result<()> {
-    perform(path, score(), 19, crate::standalone_settings(), room)
+pub fn study(path: &Path, room: u8, lid: u8) -> io::Result<()> {
+    perform(path, score(), 19, crate::standalone_settings(), room, lid)
 }
 
-pub fn concert(path: &Path, room: u8) -> io::Result<()> {
+pub fn concert(path: &Path, room: u8, lid: u8) -> io::Result<()> {
     perform(
         path,
         concert::score(),
@@ -207,6 +207,7 @@ pub fn concert(path: &Path, room: u8) -> io::Result<()> {
             ..crate::standalone_settings()
         },
         room,
+        lid,
     )
 }
 
@@ -216,10 +217,12 @@ fn perform(
     seconds: usize,
     settings: Settings,
     room: u8,
+    lid: u8,
 ) -> io::Result<()> {
     let mut piano = Piano::new();
     piano.configure(Settings {
         room: f32::from(room) / 100.,
+        lid: f32::from(lid) / 100.,
         ..settings
     });
     let mut frames = vec![[0.; 2]; seconds * RATE];

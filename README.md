@@ -68,6 +68,7 @@ cargo run --release --offline -- --render demo.wav
 cargo run --release --offline -- --study study.wav
 cargo run --release --offline -- --study study-room.wav 38
 cargo run --release --offline -- --concert december-light.wav
+cargo run --release --offline -- --concert december-light-closed.wav 68 0
 cargo run --release --offline -- --preview
 cargo test --offline
 cargo run --release --offline --example diagnose
@@ -79,9 +80,11 @@ The [diagnostic program](examples/diagnose.rs) compares accent levels and held n
 
 The [timing example](examples/timing.rs) measures how long the engine takes to render 128-frame blocks after a simultaneous strike of 8, 20, 40 or 88 keys with full sustain. It reports the slowest block and how many took longer than 2.67 ms. It runs without audio hardware. Compare release builds with similar background load.
 
-The 37-second concert demo, [*December Light*](src/offline/concert.rs), is an original solo in 6/8. It uses Player, Volume 92% and Room 68%. Listen for the single-line pickup, bass and melody balance, the wider chords from 17 seconds and the una corda return at 24 seconds. The last pedal release is at 35.34 seconds. Add a number from 0 to 100 after the filename to choose a different Room setting. These settings apply only to this render. All sound comes from the piano engine.
+The 37-second concert demo, [*December Light*](src/offline/concert.rs), is an original solo in 6/8. It uses Player, Volume 92% and Room 68%. Listen for the single-line pickup, bass and melody balance, the wider chords from 17 seconds and the una corda return at 24 seconds. The last pedal release is at 35.34 seconds. All sound comes from the piano engine.
 
-The 19-second listening study uses Strings. The optional final argument sets Room from 0 to 100 percent for that render only. It defaults to zero. Compare the repeated F5 and climbing treble at the start, the run above a sustained A1 at 3.2 seconds, rolled chords from 6.2 seconds, and the final release at 18.1 seconds. Keep the playback level fixed between renders. Both WAV commands overwrite the specified output file.
+The 19-second listening study uses Strings. Room defaults to zero. Compare the repeated F5 and climbing treble at the start, the run above a sustained A1 at 3.2 seconds, rolled chords from 6.2 seconds, and the final release at 18.1 seconds. Keep the playback level fixed between renders.
+
+Both scores accept an optional Room percentage followed by an optional Lid percentage, each from 0 to 100. The default is fully open. Use `68 0` for the same solo with the lid closed, or `0 50` for a dry render with the lid halfway up. These options apply only to the render. Each WAV command overwrites the specified output file.
 
 The render command writes a 15-second, 48 kHz stereo PCM performance to the specified file, replacing it if it already exists. The offline path uses the portable engine. The preview command renders the window offscreen to openps-preview.png on macOS. Set OPENPS_PREVIEW to choose another path.
 
