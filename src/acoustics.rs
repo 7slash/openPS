@@ -864,7 +864,66 @@ impl AirMode {
     }
 }
 
+// Waves that return to the panel after reflection from the lid, rim and
+// plate struts. The first image is handled by Pickup. These longer paths
+// break up the specular reflection, particularly for short wavelengths.
+// Feed each path from its own bridge region so notes illuminate the cavity
+// differently even when the two microphones hear the same total power.
+struct Scatter {
+    path: [Delay; 8],
+    low: Field,
+    reflected: Field,
+}
+
+impl Scatter {
+    fn new() -> Self {
+        // Estimated broken paths in metres, including the trip to a mic.
+        let lengths: Field = [2.83, 2.19, 3.32, 1.61, 2.57, 1.93, 1.39, 2.39];
+        Self {
+            path: lengths.map(|d| Delay::new((d * RATE as f32 / 343.).round() as usize)),
+            low: [0.; 8],
+            reflected: [0.; 8],
+        }
+    }
+
+    fn clear(&mut self) {
+        for path in &mut self.path {
+            path.data.fill(0.);
+        }
+        self.low.fill(0.);
+        self.reflected.fill(0.);
+    }
+
+    fn step(&mut self, regions: Field, lid: f32) -> [f32; 2] {
+        let mut returning = [0.; 8];
+        // A raised lid lets more sound escape at each bounce. Smooth
+        // the high end once per pass to model absorption by the case.
+        let reflect = 0.81 - 0.23 * lid;
+        for (i, path) in self.path.iter().enumerate() {
+            let pressure = path.data[path.cursor];
+            self.reflected[i] += 0.64 * (pressure - self.reflected[i]);
+            returning[i] = reflect * self.reflected[i];
+        }
+        // Lossless eight-way junction, followed by circulation to a
+        // different part of the rim. The low modes already model the
+        // coherent pressure field below the scattering region.
+        let mean2 = 0.25 * returning.iter().sum::<f32>();
+        let mut out = [0.; 2];
+        for (i, path) in self.path.iter_mut().enumerate() {
+            self.low[i] += 0.045 * (regions[i] - self.low[i]);
+            let source = regions[i] - self.low[i];
+            let next = returning[(i + 3) % 8] - mean2;
+            path.push(source + next);
+            // Each receiver favors waves from its side. The difference
+            // component approximates the directional pickup pattern.
+            out[i % 2] += returning[i] - 0.34 * returning[(i + 1) % 8];
+        }
+        out
+    }
+}
+
 struct Interior {
+    scatter: Scatter,
     patches: [(Delay, [Pickup; 2]); BRIDGE.len()],
     modes: [AirMode; 8],
     diffuse: [Delay; 2],
@@ -874,6 +933,7 @@ struct Interior {
 impl Interior {
     fn new() -> Self {
         Self {
+            scatter: Scatter::new(),
             patches: BRIDGE.map(|xy| {
                 let mut pair = INSIDE.map(|mic| Pickup::new(xy, mic));
                 // Sound directly above a broad moving panel approaches
@@ -903,6 +963,7 @@ impl Interior {
     }
 
     fn clear(&mut self) {
+        self.scatter.clear();
         self.pressure = [0.; 2];
         for (wave, pair) in &mut self.patches {
             wave.data.fill(0.);
@@ -935,7 +996,7 @@ impl Interior {
     fn step(&mut self, regions: Field, lid: f32) -> ([f32; 2], [f32; 2]) {
         let index = usize::from(lid >= 0.5);
         let fade = 2. * lid - index as f32;
-        let mut pressure = [0.; 2];
+        let mut pressure = self.scatter.step(regions, lid).map(|x| 1.2 * x);
         let mut plane = [0.; 2];
         for ((wave, pair), x) in self.patches.iter_mut().zip(regions) {
             wave.push(x);
@@ -1068,7 +1129,7 @@ impl Air {
             self.shaded[ch] += 0.083 * (outgoing - self.shaded[ch]);
             let transmitted = self.shaded[ch] * (0.76 + 0.24 * lid)
                 + (outgoing - self.shaded[ch]) * (0.28 + 0.72 * lid);
-            self.local[ch].push(0.68 * plane[ch] + 0.42 * pressure + 0.105 * scattered[ch]);
+            self.local[ch].push(0.8 * plane[ch] + 0.32 * pressure + 0.07 * scattered[ch]);
             self.air[ch] += 0.22 * (transmitted - self.air[ch]);
             self.body[ch].push(self.panel[ch].step(self.air[ch]));
         }
@@ -1088,12 +1149,15 @@ impl Air {
                 + 0.56 * case.path(0.72 + 0.04 * side);
             // The interior field already includes travel times from each
             // bridge patch. Delay only the broader panel and case arrivals.
-            let distance = 0.18 - 0.015 * side;
-            let close = 0.15 * inside[ch]
+            // Both capsules are level above the broad plane. Putting
+            // this coherent arrival at two different heights creates
+            // comb filtering in mono. Patch rays retain their own delays.
+            let distance = 0.17;
+            let close = 0.126 * inside[ch]
                 + 0.59 * self.local[ch].path(distance)
                 + 0.04 * self.local[1 - ch].path(0.96)
                 + 0.135 * near.path(0.63 + 0.046 * side)
-                + 0.46 * case.path(0.46);
+                + 0.37 * case.path(0.46);
             // In the hall, the two ears receive nearly the same panel
             // wavefronts, with smaller interaural delays and more room.
             let distant = 0.47 * near.path(self.hall_paths[0])
@@ -1124,6 +1188,39 @@ impl Air {
 #[cfg(test)]
 mod interior_tests {
     use super::*;
+
+    #[test]
+    fn internal_returns_follow_direct_sound_and_escape_through_the_lid() {
+        let mut scatter = Scatter::new();
+        let [closed, open] = [0., 1.].map(|lid| {
+            scatter.clear();
+            let mut energy = [0.; 3];
+            for i in 0..RATE / 2 {
+                let mut drive = [0.; 8];
+                if i == 0 {
+                    drive[3] = 1.;
+                }
+                let signal = scatter.step(drive, lid);
+                let bin = if i < RATE / 300 {
+                    0
+                } else if i < RATE / 4 {
+                    1
+                } else {
+                    2
+                };
+                energy[bin] += signal.iter().map(|x| x * x).sum::<f32>();
+            }
+            energy
+        });
+        assert_eq!(closed[0], 0.);
+        assert!(closed[1] > open[1] && open[1] > 0.);
+        assert!(closed[2] < 1e-6 * closed[1]);
+        scatter.step([1.; 8], 0.);
+        scatter.clear();
+        for _ in 0..1024 {
+            assert_eq!(scatter.step([0.; 8], 0.), [0.; 2]);
+        }
+    }
 
     #[test]
     fn midrange_pressure_survives_a_mono_sum() {

@@ -338,6 +338,26 @@ fn soft_treble_keeps_the_played_octave() {
 }
 
 #[test]
+fn close_treble_remains_present_on_a_mono_speaker() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        ..Settings::default()
+    });
+    for note in 84..=HIGH {
+        piano.silence();
+        piano.note_on(note, 85);
+        let ring = play(&mut piano, RATE / 4);
+        let mono = ring
+            .iter()
+            .map(|[l, r]| ((l + r) * 0.5).powi(2))
+            .sum::<f32>()
+            / ring.len() as f32;
+        assert!(mono > 0.5 * power(&ring), "mono cancellation on {note}");
+    }
+}
+
+#[test]
 fn adjacent_keys_have_consistent_attack_levels() {
     let mut piano = Piano::new();
     let mut previous: Option<f32> = None;
