@@ -58,11 +58,11 @@ impl Scale {
             note,
             &[
                 (21, 1.),
-                (35, 0.95),
-                (48, 0.7),
-                (60, 0.52),
-                (68, 0.69),
-                (78, 1.),
+                (35, 0.81),
+                (48, 0.58),
+                (60, 0.40),
+                (68, 0.58),
+                (78, 1.10),
                 (108, 1.),
             ],
         );
@@ -125,11 +125,11 @@ impl Scale {
                     (21, 0.36),
                     (48, 1.25),
                     (60, 4.),
-                    (72, 16.),
-                    (78, 14.),
-                    (84, 32.),
-                    (87, 220.),
-                    (90, 710.),
+                    (72, 12.),
+                    (78, 18.),
+                    (84, 44.),
+                    (87, 125.),
+                    (90, 370.),
                     (96, 1320.),
                     (108, 4850.),
                 ],
@@ -140,8 +140,8 @@ impl Scale {
                 note,
                 &[
                     (21, 0.468),
-                    (41, 0.486),
-                    (60, 0.4725),
+                    (41, 0.536),
+                    (60, 0.510),
                     (69, 0.414),
                     (77, 0.350),
                     (84, 0.2115),
@@ -704,6 +704,10 @@ impl Bend {
         self.omega * self.q
     }
 }
+// About 0.94 ms at 48 kHz. The deeper layer recovers more slowly
+// than the crown, both during the blow and after separation.
+const BACKING_RATE: f32 = 0.022;
+
 #[derive(Default)]
 struct Action {
     hammer_x: f32,
@@ -712,6 +716,7 @@ struct Action {
     travel: f32,
     active: bool,
     stress: [f32; 3],
+    backing: [f32; 3],
     contact_area: [f32; 3],
     pad_load: f32,
     checked: bool,
@@ -857,8 +862,7 @@ impl Felt {
                 }
                 let (force, slope) = self.load(c.compression);
                 let inv = (1. + 250. * DT * DT * c.inv_mass * slope).recip();
-                c.intercept =
-                    ((force - 0.359 * stress[i]) + slope * (c.gap - c.compression)).max(0.) * inv;
+                c.intercept = ((force - stress[i]) + slope * (c.gap - c.compression)).max(0.) * inv;
                 c.slope = if c.intercept > 0. { slope * inv } else { 0. };
                 sum += c.intercept;
                 slope_sum += c.slope;
@@ -1185,10 +1189,14 @@ impl Course {
                 ..Default::default()
             };
         }
-        face.solve(&mut contacts[..struck], &a.stress, shared);
+        // Fast recovery at the felt surface and slower relaxation in
+        // the fibre network below it. Only past loads enter the solve.
+        let memory = std::array::from_fn(|i| 0.25 * a.stress[i] + 0.22 * a.backing[i]);
+        face.solve(&mut contacts[..struck], &memory, shared);
         for (i, c) in contacts.iter().enumerate() {
             let (elastic, _) = face.load(c.compression);
             a.stress[i] += self.scale.relaxation * (elastic - a.stress[i]);
+            a.backing[i] += BACKING_RATE * (elastic - a.backing[i]);
             a.contact_area[i] = (c.compression / (face.depth * 1.5)).min(1.);
             impulses[i] = DT * c.force;
             work += impulses[i] * c.speed;
@@ -1294,8 +1302,9 @@ impl Course {
         if self.full && (!a.active || a.travel > 0.) {
             // Recover even when the hammer is out of reach of the wire.
             a.pad_load *= 0.91;
-            for stress in &mut a.stress {
+            for (stress, backing) in a.stress.iter_mut().zip(&mut a.backing) {
                 *stress *= 1. - self.scale.relaxation;
+                *backing *= 1. - BACKING_RATE;
             }
             if !a.active {
                 a.return_stroke(self.scale.hammer_g);
@@ -1390,6 +1399,28 @@ mod action_tests {
             assert!((c.compression - (c.gap - pad - deflection).max(0.)).abs() < 1e-6);
             assert!((felt.load(c.compression).0 - c.force).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn underfelt_recovers_more_slowly_and_resets_with_the_action() {
+        let mut keys = keyboard();
+        let key = &mut keys[(69 - LOW) as usize];
+        key.press(95, false);
+        for _ in 0..1200 {
+            key.step([0.; 3], 0., 1.);
+            if !key.action.active {
+                break;
+            }
+        }
+        assert!(!key.action.active);
+        assert!(key.action.backing[0] > key.action.stress[0]);
+        let last = key.action.backing[0];
+        for _ in 0..48 {
+            key.step([0.; 3], 0., 1.);
+        }
+        assert!((0.3..0.4).contains(&(key.action.backing[0] / last)));
+        key.clear();
+        assert_eq!(key.action.backing, [0.; 3]);
     }
 
     #[test]

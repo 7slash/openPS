@@ -343,7 +343,11 @@ impl Board {
                 + 0.93 * high
                 + rib
                 + 5200. * response[i];
-            regions[i] = 0.74 * local;
+            // Effective radiating aperture as seen from inside. The
+            // bass bridge is set back under the crossing strings and
+            // iron plate. The short treble end faces the open side.
+            let aperture = [0.70, 0.48, 0.58, 0.84, 1., 1.12, 1.31, 1.40][i];
+            regions[i] = 0.74 * aperture * local;
             for (out, pan) in radiation.iter_mut().zip(bay.pan) {
                 *out += pan * diffuse;
             }
@@ -1129,7 +1133,7 @@ impl Air {
             self.shaded[ch] += 0.083 * (outgoing - self.shaded[ch]);
             let transmitted = self.shaded[ch] * (0.76 + 0.24 * lid)
                 + (outgoing - self.shaded[ch]) * (0.28 + 0.72 * lid);
-            self.local[ch].push(0.8 * plane[ch] + 0.32 * pressure + 0.07 * scattered[ch]);
+            self.local[ch].push(0.81 * plane[ch] + 0.24 * pressure + 0.105 * scattered[ch]);
             self.air[ch] += 0.22 * (transmitted - self.air[ch]);
             self.body[ch].push(self.panel[ch].step(self.air[ch]));
         }
@@ -1156,7 +1160,7 @@ impl Air {
             let close = 0.126 * inside[ch]
                 + 0.59 * self.local[ch].path(distance)
                 + 0.04 * self.local[1 - ch].path(0.96)
-                + 0.135 * near.path(0.63 + 0.046 * side)
+                + 0.165 * near.path(0.63 + 0.046 * side)
                 + 0.37 * case.path(0.46);
             // In the hall, the two ears receive nearly the same panel
             // wavefronts, with smaller interaural delays and more room.
