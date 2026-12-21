@@ -419,7 +419,7 @@ impl Board {
             // opposite polarity with some overlap across the panel.
             let [bass, center, top] = self.shear.each_mut().map(|b| b.step(ch, lateral[ch]));
             self.side[ch] = 0.000_018 * bass + 0.000_019 * center + 0.000_022 * top;
-            let direct = 0.68 * bass + 0.84 * center + 0.94 * top;
+            let direct = 1.6 * (0.68 * bass + 0.84 * center + 0.94 * top);
             radiation[ch] += direct * if ch == 0 { 0.68 } else { -0.58 };
             radiation[1 - ch] += direct * 0.5;
             // Tension pulls along the strings and rocks the bridge.

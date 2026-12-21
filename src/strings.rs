@@ -353,7 +353,8 @@ impl Wire {
         let nominal = scale.inharmonicity();
         let density = scale.tension * (1. + nominal) / (2. * scale.hz * scale.length).powi(2);
         let seat = (clearance * 95_000. - 0.96).clamp(-1., 1.);
-        let bending = nominal * scale.tension * (1. + scale.upper_weight * 0.009 * seat);
+        let spread = if scale.count == 1 { 0. } else { 0.012 * seat };
+        let bending = nominal * scale.tension * (1. + spread);
         let tension = density * (2. * hz * scale.length).powi(2) - bending;
         let b = bending / tension;
         let speed = (tension / density).sqrt();
@@ -439,11 +440,15 @@ impl Wire {
                 let lateral = &mut horizontal[i / 4];
                 // An oblique strike also excites the lateral polarization.
                 // A slight frequency split and lower loss let it ring on.
-                // The pin supports sideways bending over a slightly
-                // different effective length. The two directions drift
-                // apart faster for high partials.
+                // A pinned wire turns more easily in one plane than the
+                // other. Keep the length correction at the fundamental.
+                // As bending takes a larger share of the elastic energy,
+                // the contact with the pin contributes an extra split.
+                // Limit it as the compliance of the support takes over.
                 let split = 0.00019 * (1. + 0.64 * seat + 0.21 * (hz * 0.036).sin());
-                let ratio = 1. + split * (1. + 0.12 * (n - 1.));
+                let flex = (bend - fundamental_bend) / (0.007 + bend);
+                let ratio =
+                    1. + split * (1. + 0.12 * (n - 1.)) + 0.004 * (0.65 + 0.35 * seat) * flex;
                 let (s, c) = (omega * DT * ratio).sin_cos();
                 lateral.felt_loss[j] = m.felt_loss[j];
                 // Seating also affects how strongly the strike excites
@@ -1582,6 +1587,29 @@ mod tests {
                         "{} Hz at {velocity}",
                         course.scale.hz
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sideways_flexure_separates_partials_without_detuning_the_unison() {
+        let keys = super::keyboard();
+        for key in keys {
+            for wire in key.wires {
+                let vertical = &wire.modes[0];
+                let lateral = &wire.modes[wire.vertical_groups];
+                let mut last = 0.;
+                for j in 0..4 {
+                    if lateral.inverse_omega[j] == 0. {
+                        break;
+                    }
+                    let difference = vertical.inverse_omega[j] / lateral.inverse_omega[j] - 1.;
+                    assert!(difference > last && difference < 0.005);
+                    if j == 0 {
+                        assert!(difference < 0.0004);
+                    }
+                    last = difference;
                 }
             }
         }
