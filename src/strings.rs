@@ -630,6 +630,24 @@ impl Wire {
         impulse: f32,
         full: bool,
     ) -> [f32; 4] {
+        // A free wire has neither normal nor sideways felt contact.
+        // Choose once per wire so the inner loop can skip the loss
+        // coefficients entirely during a strike or sustained passage.
+        if contact_loss[0] == 0. {
+            debug_assert_eq!(contact_loss[1], 0.);
+            self.advance_modes::<HIT, false>(ends, contact_loss, impulse, full)
+        } else {
+            self.advance_modes::<HIT, true>(ends, contact_loss, impulse, full)
+        }
+    }
+    #[inline]
+    fn advance_modes<const HIT: bool, const DAMP: bool>(
+        &mut self,
+        ends: [f32; 3],
+        contact_loss: [f32; 2],
+        impulse: f32,
+        full: bool,
+    ) -> [f32; 4] {
         let [velocity, frame, side] = ends;
         if full {
             if self.tension_phase == 0 {
@@ -651,7 +669,7 @@ impl Wire {
                 } else {
                     m.v[j]
                 };
-                let damping = 1. - loss * m.felt_loss[j];
+                let damping = if DAMP { 1. - loss * m.felt_loss[j] } else { 1. };
                 m.q[j] = damping * (m.cos[j] * q + m.sin[j] * v);
                 m.v[j] = damping * (m.cos[j] * v - m.sin[j] * q);
                 *f += m.port[j] * m.q[j];
