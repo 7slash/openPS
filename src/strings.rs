@@ -970,6 +970,7 @@ impl Duplex {
 pub(super) struct Loads {
     pub bridge: f32,
     pub bearing: f32,
+    pub duplex: f32,
     pub lateral: f32,
     pub tension: f32,
     pub action: f32,
@@ -979,8 +980,10 @@ pub(super) struct Course {
     pin_mobility: f32,
     pin_velocity: f32,
     duplex: Vec<[Duplex; 2]>,
-    capo_velocity: f32,
+    capo_force: f32,
     capo_mobility: f32,
+    capo_load: f32,
+    capo_flex: f32,
     wires: Vec<Wire>,
     scale: Scale,
     action: Action,
@@ -1058,8 +1061,22 @@ impl Course {
                         (108, 0.000002),
                     ],
                 ),
-            capo_velocity: 0.,
+            capo_force: 0.,
             capo_mobility: 0.000010,
+            capo_load: 0.,
+            capo_flex: if note < 62 {
+                0.
+            } else {
+                curve(
+                    note,
+                    &[
+                        (62, 0.00019),
+                        (84, 0.00015),
+                        (96, 0.000041),
+                        (108, 0.000009),
+                    ],
+                )
+            },
             duplex: if note < 62 {
                 Vec::new()
             } else {
@@ -1126,7 +1143,8 @@ impl Course {
 
     pub fn clear(&mut self) {
         self.pin_velocity = 0.;
-        self.capo_velocity = 0.;
+        self.capo_force = 0.;
+        self.capo_load = 0.;
         for end in self.duplex.iter_mut().flatten() {
             end.q = [0.; 4];
             end.v = [0.; 4];
@@ -1236,14 +1254,21 @@ impl Course {
         // All wires in this unison and its duplex share a local load
         // in addition to motion at their position on the two bridges.
         let bridge = bridge + self.pin_velocity;
-        let frame = frame + self.capo_velocity;
+        // The front bearing yields more to rapid changes in transverse
+        // force than to a steady pull. Subtract the relaxed load to get
+        // the velocity of a spring and dashpot in parallel. Both adjacent
+        // segments see the same motion and contribute to the next force.
+        self.capo_load += 0.46 * (self.capo_force - self.capo_load);
+        let frame = frame
+            + self.capo_mobility * self.capo_force
+            + self.capo_flex * (self.capo_force - self.capo_load);
         let mut tail = 0.;
         let mut cap = 0.;
         for [rear, front] in &mut self.duplex {
             tail += rear.step(bridge);
             cap += front.step(frame);
         }
-        self.capo_velocity = self.capo_mobility * cap;
+        self.capo_force = cap;
         self.pin_velocity = tail * self.pin_mobility;
         let loss = if self.held || self.captured || self.undamped {
             [0.; 3]
@@ -1252,6 +1277,7 @@ impl Course {
             let idle = || Loads {
                 bridge: tail,
                 bearing: cap,
+                duplex: cap,
                 ..Loads::default()
             };
             let lift = pedal.max(key_lift);
@@ -1353,7 +1379,8 @@ impl Course {
         let reaction = impulse / DT;
         a.shank += 0.13 * (reaction - a.shank);
         self.pin_velocity += loads.bridge * self.pin_mobility;
-        self.capo_velocity += self.capo_mobility * loads.bearing;
+        self.capo_force += loads.bearing;
+        loads.duplex = cap;
         loads.bridge += tail;
         loads.bearing += cap;
         loads.action = 2.18 * a.impact * (a.stop_rate / 0.053)
@@ -1501,6 +1528,7 @@ mod tests {
         for mut course in super::keyboard() {
             course.pin_mobility = 0.;
             course.capo_mobility = 0.;
+            course.capo_flex = 0.;
             for (velocity, felt) in [(20, 0.21), (80, 1.), (127, 2.4)] {
                 course.clear();
                 course.press(velocity, false);
@@ -1588,6 +1616,23 @@ mod tests {
             key.clear();
             assert_eq!(key.step([0.; 3], 0., 1.), super::Loads::default());
         }
+    }
+
+    #[test]
+    fn a_flexible_front_bearing_transfers_a_blow_to_the_short_segments() {
+        let mut keys = super::keyboard();
+        let key = &mut keys[(79 - LOW) as usize];
+        let [flexible, rigid] = [key.capo_flex, 0.].map(|flex| {
+            key.clear();
+            key.capo_flex = flex;
+            key.press(100, false);
+            let mut energy = 0.;
+            for _ in 0..4800 {
+                energy += key.step([0.; 3], 0., 1.).duplex.powi(2);
+            }
+            energy
+        });
+        assert!(flexible > 2. * rigid && rigid > 0.);
     }
 
     #[test]

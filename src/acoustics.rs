@@ -298,6 +298,7 @@ impl Board {
         bearing: [f32; 2],
         tension: [f32; 2],
         lateral: [f32; 2],
+        duplex: [f32; 2],
     ) -> Radiation {
         // The residual conductance represents the many unresolved modes.
         // Sending velocity back through the same shape functions that
@@ -369,7 +370,10 @@ impl Board {
             // Frame motion excites the front duplex and the speaking wire.
             let [crossbar, capo] = self.frame.each_mut().map(|b| b.step(ch, bearing[ch]));
             self.front[ch] = 0.000027 * crossbar + 0.000018 * capo;
-            frame[ch] = 0.09 * crossbar + 0.045 * capo;
+            // The short spans also radiate near the capo. Use their
+            // reaction as a separate acoustic source. Its gain affects
+            // neither bearing mobility nor the speaking string.
+            frame[ch] = 0.09 * crossbar + 0.045 * capo + 4.0 * duplex[ch];
         }
         Radiation {
             panel: radiation,
@@ -410,12 +414,12 @@ mod bridge_tests {
             f[from] = 1.;
             let mut out = Vec::new();
             for _ in 0..2048 {
-                board.respond(f, [0.; 8], [0.; 2], [0.; 2], [0.; 2]);
+                board.respond(f, [0.; 8], [0.; 2], [0.; 2], [0.; 2], [0.; 2]);
                 out.push(board.velocity[to]);
                 f[from] = 0.;
             }
             board.clear();
-            board.respond(f, [0.; 8], [0.; 2], [0.; 2], [0.; 2]);
+            board.respond(f, [0.; 8], [0.; 2], [0.; 2], [0.; 2], [0.; 2]);
             assert_eq!(board.velocity, [0.; 8]);
             out
         };
