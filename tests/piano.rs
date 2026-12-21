@@ -415,23 +415,36 @@ fn close_treble_remains_present_on_a_mono_speaker() {
 #[test]
 fn close_treble_does_not_drop_out_over_a_short_run() {
     let mut piano = Piano::new();
-    piano.configure(Settings {
-        position: Position::Strings,
-        ..Settings::default()
-    });
     // A trough can span several keys without a big adjacent-key step.
-    // Allow about 6 dB across any six semitones from C5 through C7.
-    let mut levels = Vec::new();
-    for note in 72..=96 {
-        piano.silence();
-        piano.note_on(note, 75);
-        let sound = play(&mut piano, RATE * 115 / 1000);
-        levels.push(power(&sound[RATE / 100..]));
-    }
-    for (first, group) in (72..).zip(levels.windows(6)) {
-        let low = group.iter().copied().fold(f32::INFINITY, f32::min);
-        let high = group.iter().copied().fold(0., f32::max);
-        assert!(high < 4. * low, "uneven run from {first}: {group:?}");
+    // Also check quiet blows in the transition to the short hammers.
+    // Allow about 6 dB in six keys, or 8 dB at minimum felt and pp.
+    for (first, velocity, felt, limit) in [
+        (72, 75, 0.5, 4.),
+        (78, 22, 0.5, 4.),
+        (78, 22, 0., 6.31),
+        (72, 46, 0., 4.),
+    ] {
+        let settings = Settings {
+            position: Position::Strings,
+            felt,
+            ..Settings::default()
+        };
+        let mut levels = Vec::new();
+        for note in first..=96 {
+            piano.silence();
+            piano.configure(settings);
+            piano.note_on(note, velocity);
+            let sound = play(&mut piano, RATE * 115 / 1000);
+            levels.push(power(&sound[RATE / 100..]));
+        }
+        for (note, group) in (first..).zip(levels.windows(6)) {
+            let low = group.iter().copied().fold(f32::INFINITY, f32::min);
+            let high = group.iter().copied().fold(0., f32::max);
+            assert!(
+                high < limit * low,
+                "uneven run from {note}, v{velocity}, felt {felt}: {group:?}"
+            );
+        }
     }
 }
 

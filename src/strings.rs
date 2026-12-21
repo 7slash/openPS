@@ -28,6 +28,7 @@ struct Scale {
     quartic: f32,
     surface: f32,
     felt_depth: f32,
+    dense_fraction: f32,
     inner_stiffness: f32,
     strike: f32,
     relaxation: f32,
@@ -64,6 +65,12 @@ impl Scale {
                 (41, 350.),
                 (60, 600.),
                 (78, 1120.),
+                // Shorten contact as the wire period falls below a
+                // millisecond. A long, light push can otherwise cancel
+                // most of the fundamental before the head rebounds.
+                (84, 4300.),
+                (87, 4800.),
+                (92, 5400.),
                 (96, 6700.),
                 (108, 24500.),
             ],
@@ -163,6 +170,9 @@ impl Scale {
                     (108, 4850.),
                 ],
             ),
+            // On short treble hammers less of the thin crown can be
+            // softened. Leave the balanced and harder settings alone.
+            dense_fraction: 0.5 * ((note as f32 - 77.) / 11.).clamp(0., 1.),
             // Estimated depth to denser felt in mm, and incremental
             // hardening in N/mm³ once the outer layer is compressed.
             felt_depth: curve(
@@ -1369,6 +1379,7 @@ impl Course {
             speed += mode.v;
         }
         let count = self.scale.count;
+        let felt = felt + (1. - felt).max(0.) * self.scale.dense_fraction;
         let share = (felt / count as f32) * if a.shifted { 0.69 } else { 1. };
         // Voicing below the midpoint loosens the outer wool. Give it
         // more travel before the dense backing takes the load. With
