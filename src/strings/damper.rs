@@ -14,6 +14,7 @@ pub(super) struct Damper {
     spring: f32,
     drag: f32,
     regulation: f32,
+    pub(super) shear: f32,
     load: [f32; 3],
     sleeping: bool,
 }
@@ -34,6 +35,9 @@ impl Damper {
             spring: spring * share,
             drag: 0.84 * (mass * spring).sqrt() * share,
             regulation: 0.49 + 0.025 * rank + 0.018 * (2.39 * note as f32).sin(),
+            // Wedges between bass strings grip the sides more firmly
+            // than flatter pads in the upper register.
+            shear: super::curve(note, &[(21, 0.79), (40, 0.69), (58, 0.38), (88, 0.31)]),
             load: [1.; 3],
             sleeping: true,
         }
@@ -72,6 +76,13 @@ impl Damper {
         area * (self.spring * compression + self.drag * speed).max(0.)
     }
 
+    // The wire can slide across the surface when the head is barely
+    // grazing it. Deeper contact wraps the fibres around its sides.
+    pub(super) fn loss(&self, area: f32, mute: f32) -> [f32; 2] {
+        let normal = area * mute;
+        [normal, normal * self.shear * (0.18 + 0.82 * area)]
+    }
+
     // None means the resting head and its wires can remain asleep.
     pub(super) fn step(&mut self, lift: f32, wires: &mut [Wire], full: bool) -> Option<[f32; 3]> {
         let floor = self.support(lift);
@@ -98,28 +109,34 @@ impl Damper {
             // felt loss in Wire::advance acts on the entire spectrum.
             let groups = if full { w.vertical_groups.min(3) } else { 1 };
             let modes = &mut w.modes[..groups];
-            let (mut x, mut v) = (0., 0.);
-            for (m, shapes) in modes.iter().zip(&w.damper_shape) {
-                for (j, shape) in shapes.iter().enumerate() {
-                    x += shape * m.q[j] * m.inverse_omega[j];
-                    v += shape * m.v[j];
+            // Sample both faces before applying either impulse. Each
+            // carries half the stiffness and drag. Their combined
+            // force supports the same mass as a continuous flat pad.
+            let mut area = 0.;
+            let dv = w.damper_shape.each_ref().map(|pad| {
+                let (mut x, mut v) = (0., 0.);
+                for (m, shapes) in modes.iter().zip(pad) {
+                    for (j, shape) in shapes.iter().enumerate() {
+                        x += shape * m.q[j] * m.inverse_omega[j];
+                        v += shape * m.v[j];
+                    }
                 }
-            }
-            let depth = x - self.height;
-            let force = self.pressure(depth, v - self.speed);
-            reaction += force;
-            // The wires share a head but a grazing contact on one
-            // wire need not mute the others. Give the compressed area
-            // on each wire about a millisecond to settle.
-            let area = (depth / SEATED).clamp(0., 1.);
+                let depth = x - self.height;
+                let force = self.pressure(depth, v - self.speed);
+                reaction += 0.5 * force;
+                area += 0.5 * (depth / SEATED).clamp(0., 1.);
+                0.5 * (rest - force) * DT * w.inv_mass
+            });
+            // Give the compressed area on each wire about a millisecond
+            // to settle, even when one side has just lost contact.
             self.load[i] += 0.018 * (area - self.load[i]);
             if self.load[i] < 1e-8 {
                 self.load[i] = 0.;
             }
-            let dv = (rest - force) * DT * w.inv_mass;
-            for (m, shapes) in modes.iter_mut().zip(&w.damper_shape) {
-                for (u, shape) in m.v.iter_mut().zip(shapes) {
-                    *u += shape * dv;
+            let [front, rear] = &w.damper_shape;
+            for ((m, f), r) in modes.iter_mut().zip(front).zip(rear) {
+                for j in 0..4 {
+                    m.v[j] += f[j] * dv[0] + r[j] * dv[1];
                 }
             }
         }
@@ -137,8 +154,10 @@ impl Damper {
             let impulse = 0.000009 * ((self.height - prior) / DT).min(0.12);
             for w in wires {
                 let dv = impulse * w.inv_mass;
-                for (u, shape) in w.modes[0].v.iter_mut().zip(w.damper_shape[0]) {
-                    *u += shape * dv;
+                for pad in &w.damper_shape {
+                    for (u, shape) in w.modes[0].v.iter_mut().zip(pad[0]) {
+                        *u += shape * (0.5 * dv);
+                    }
                 }
             }
         }
@@ -152,6 +171,32 @@ mod tests {
     use crate::strings::{Course, Scale};
 
     #[test]
+    fn a_node_under_the_middle_of_the_pad_still_makes_contact() {
+        let mut c = Course::new(60, Scale::new(60));
+        let lift = 0.57;
+        c.settle_damper(lift);
+        let wire = &mut c.wires[0];
+        // Opposite, equally large excursions under the two faces
+        // would cancel if averaged before the unilateral contact.
+        wire.damper_shape[0][0][0] = 0.5;
+        wire.damper_shape[1][0][0] = -0.5;
+        wire.modes[0].q[0] = 2. * (c.damper.height + SEATED) / wire.modes[0].inverse_omega[0];
+        let load = c.damper.step(lift, &mut c.wires, true).unwrap();
+        assert!((load[0] - 0.009).abs() < 1e-6);
+        assert!(c.wires[0].modes[0].v[0] < 0.);
+    }
+
+    #[test]
+    fn partial_lift_frees_sideways_motion_first() {
+        let head = Damper::new(72, 3);
+        let [normal, side] = head.loss(1., 1.);
+        let [grazing, slip] = head.loss(0.25, 1.);
+        assert!(slip > 0. && slip / grazing < side / normal);
+        assert!(side < Damper::new(32, 2).loss(1., 1.)[1]);
+        assert_eq!(head.loss(0., 1.), [0.; 2]);
+    }
+
+    #[test]
     fn a_large_excursion_moves_the_head_and_excites_other_partials() {
         let mut c = Course::new(52, Scale::new(52));
         let lift = 0.57;
@@ -159,7 +204,7 @@ mod tests {
         let floor = c.damper.height;
         assert!(floor > 0.);
         // Displace only the fundamental through a fraction of the gap.
-        let x = c.wires[0].damper_shape[0][0] * c.wires[0].modes[0].inverse_omega[0];
+        let x = c.wires[0].damper_shape[0][0][0] * c.wires[0].modes[0].inverse_omega[0];
         c.wires[0].modes[0].q[0] = 0.5 * floor / x;
         assert_eq!(c.damper.step(lift, &mut c.wires, true), Some([0.; 3]));
         assert_eq!(c.wires[0].modes[0].v, [0.; 4]);

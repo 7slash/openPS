@@ -338,7 +338,7 @@ struct Wire {
     inv_mass: f32,
     patches: Vec<Patch>,
     clearance: f32,
-    damper_shape: [[f32; 4]; 3],
+    damper_shape: [[[f32; 4]; 3]; 2],
     axial_gain: f32,
     slopes: Vec<[f32; 4]>,
     longitudinal: Vec<AxialMode>,
@@ -367,7 +367,7 @@ impl Wire {
         // Width of the group of damper felts, from ~9 cm to ~4 cm.
         let width = (0.065 * scale.length.sqrt()).clamp(0.04, 0.09) / scale.length;
         let center = scale.strike + 0.055;
-        let mut damper_shape = [[0.; 4]; 3];
+        let mut damper_shape = [[[0.; 4]; 3]; 2];
         let axial_hz = (YOUNG * area / density).sqrt() / (2. * scale.length);
         // A wound string also dissipates energy in the wrap. For plain
         // wire, track the bending share of each mode's elastic energy.
@@ -422,8 +422,13 @@ impl Wire {
             // Resolve the lower partials at the pad for intermittent
             // contact, leaving room for the nonlinear sum frequencies.
             if i < 12 && freq < 6500. {
-                let phase = 0.5 * half;
-                damper_shape[i / 4][j] = (PI * n * center).sin() * phase.sin() / phase;
+                // Integrate each half separately. Opposite lobes under a
+                // pad can touch the felt at different points in the cycle.
+                let quarter = 0.25 * half;
+                for (pad, sign) in damper_shape.iter_mut().zip([-1., 1.]) {
+                    pad[i / 4][j] =
+                        (PI * n * center + sign * quarter).sin() * quarter.sin() / quarter;
+                }
             }
             m.sin[j] = s * decay;
             m.cos[j] = c * decay;
@@ -600,7 +605,7 @@ impl Wire {
     fn advance<const HIT: bool>(
         &mut self,
         ends: [f32; 3],
-        contact_loss: f32,
+        contact_loss: [f32; 2],
         impulse: f32,
         full: bool,
     ) -> [f32; 4] {
@@ -617,7 +622,7 @@ impl Wire {
         let front = frame * self.inv_mass * DT;
         let motion = [back + front, back - front, back + front, back - front];
         let dv = impulse * self.inv_mass;
-        let step = |m: &mut Modes, motion: [f32; 4], force: &mut [f32; 4]| {
+        let step = |m: &mut Modes, motion: [f32; 4], force: &mut [f32; 4], loss: f32| {
             for (j, f) in force.iter_mut().enumerate() {
                 let q = m.q[j] - motion[j] * m.port[j];
                 let v = if HIT {
@@ -625,7 +630,7 @@ impl Wire {
                 } else {
                     m.v[j]
                 };
-                let damping = 1. - contact_loss * m.felt_loss[j];
+                let damping = 1. - loss * m.felt_loss[j];
                 m.q[j] = damping * (m.cos[j] * q + m.sin[j] * v);
                 m.v[j] = damping * (m.cos[j] * v - m.sin[j] * q);
                 *f += m.port[j] * m.q[j];
@@ -639,12 +644,12 @@ impl Wire {
         if full {
             let (vertical, horizontal) = self.modes.split_at_mut(self.vertical_groups);
             for m in vertical {
-                step(m, motion, &mut force);
+                step(m, motion, &mut force, contact_loss[0]);
             }
             let slide = side * self.inv_mass * DT;
             let cross = motion.map(|x| self.tilt * x + slide);
             for m in horizontal {
-                step(m, cross, &mut lateral);
+                step(m, cross, &mut lateral, contact_loss[1]);
             }
             for j in 0..4 {
                 force[j] += self.tilt * lateral[j];
@@ -653,7 +658,7 @@ impl Wire {
             // Unstruck open wires keep up to twelve vertical modes.
             let count = self.vertical_groups.min(3);
             for m in &mut self.modes[..count] {
-                step(m, motion, &mut force);
+                step(m, motion, &mut force, contact_loss[0]);
             }
         }
         let bearing = (force[0] + force[2]) - (force[1] + force[3]);
@@ -1121,7 +1126,7 @@ impl Course {
             bridge: crate::acoustics::Contact::new(note, leverage),
             weights: [angle.cos(), angle.sin()].map(|w| w * leverage),
             undamped: note >= 89,
-            mute: curve(note, &[(21, 18.), (45, 32.), (72, 51.), (88, 58.)]) * DT,
+            mute: curve(note, &[(21, 18.), (45, 32.), (72, 41.), (88, 44.)]) * DT,
             full: false,
             quiet_steps: 0,
         }
@@ -1289,7 +1294,7 @@ impl Course {
         self.capo_force = cap;
         self.pin_velocity = tail * self.pin_mobility;
         let loss = if self.held || self.captured || self.undamped {
-            [0.; 3]
+            [[0.; 2]; 3]
         } else {
             let key_lift = ((self.action.key_x - 0.0035) / 0.004).clamp(0., 1.);
             let idle = || Loads {
@@ -1306,14 +1311,15 @@ impl Course {
             // distributed loss, leaving a half-pedaled free tail intact.
             if self.damper.can_rest(lift) && load[..self.wires.len()].iter().all(|&x| x > 0.97) {
                 self.quiet_steps += 1;
-                if self.quiet_steps as f32 * self.mute > 21. {
+                let slowest = if self.full { self.damper.shear } else { 1. };
+                if self.quiet_steps as f32 * self.mute * slowest > 21. {
                     self.damp();
                     return idle();
                 }
             } else {
                 self.quiet_steps = 0;
             }
-            load.map(|x| x * self.mute)
+            load.map(|x| self.damper.loss(x, self.mute))
         };
 
         let a = &mut self.action;
@@ -1634,7 +1640,7 @@ mod tests {
         for i in 0..4 {
             wire.clear();
             wire.modes[0].q[i] = 0.001;
-            let [bridge, bearing, _, _] = wire.advance::<false>([0.; 3], 0., 0., false);
+            let [bridge, bearing, _, _] = wire.advance::<false>([0.; 3], [0.; 2], 0., false);
             assert_eq!(bridge.signum() == bearing.signum(), i % 2 == 0);
         }
     }
