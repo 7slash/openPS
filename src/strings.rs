@@ -1062,14 +1062,35 @@ pub(super) struct Loads {
     pub key: f32,
 }
 
+// All wires on one side of a unison share a yielding support. The
+// mobility term dissipates energy. A spring and dashpot in parallel
+// also store and release a small displacement proportional to load.
+#[derive(Default)]
+struct Bearing {
+    force: f32,
+    relaxed: f32,
+    mobility: f32,
+    rate: f32,
+    flex: f32,
+}
+
+impl Bearing {
+    fn velocity(&mut self) -> f32 {
+        let difference = self.force - self.relaxed;
+        self.relaxed += self.rate * difference;
+        self.mobility * self.force + self.flex * difference
+    }
+
+    fn clear(&mut self) {
+        self.force = 0.;
+        self.relaxed = 0.;
+    }
+}
+
 pub(super) struct Course {
-    pin_mobility: f32,
-    pin_velocity: f32,
+    pins: Bearing,
+    capo: Bearing,
     duplex: Vec<[Duplex; 2]>,
-    capo_force: f32,
-    capo_mobility: f32,
-    capo_load: f32,
-    capo_flex: f32,
     wires: Vec<Wire>,
     scale: Scale,
     action: Action,
@@ -1096,9 +1117,13 @@ impl Course {
         // The bias moves the middle wire while preserving the mean pitch
         // in cents and the distance between the outer two wires.
         // Leave a close pair and a third wire slightly further away.
-        // Limit the beat rate of the outer strings (~0.08–0.12 Hz)
-        // rather than applying the same cents spread into the treble.
-        let spread = spread.min((86. + 21. * (note as f32 * 1.83).cos()) / scale.hz);
+        // Allow more separation where the bridge pins can flex together.
+        // The shorter treble wires need a tighter limit in Hz to avoid
+        // pronounced cancellations in the first seconds of the note.
+        let middle =
+            ((note as f32 - 40.) / 16.).clamp(0., 1.) * ((91. - note as f32) / 18.).clamp(0., 1.);
+        let limit = (1. + 1.5 * middle) * (86. + 21. * (note as f32 * 1.83).cos());
+        let spread = spread.min(limit / scale.hz);
         let bias = 0.56 + 0.075 * (note as f32 * 2.07).sin();
         let offsets: &[f32] = match scale.count {
             1 => &[0.],
@@ -1135,9 +1160,15 @@ impl Course {
         // Its separate pin pairs carry an in-phase load in parallel.
         // For plain wire the curve already describes a three-wire group.
         let pin_pairs = if scale.wound { scale.count } else { 1 };
-        Self {
-            pin_velocity: 0.,
-            pin_mobility: 0.92 / pin_pairs as f32
+        // Estimate the extra compliance in m/N for a 405 mm wire.
+        // Displacement = compliance * relaxed force, so the velocity
+        // coefficient is compliance * relaxation rate / step duration.
+        let compliance = 3e-8 * middle * (scale.length / 0.405);
+        let rate = 1. - (-TAU * 5500. * DT).exp();
+        let pins = Bearing {
+            rate,
+            flex: compliance * rate / DT,
+            mobility: (1. - 0.18 * middle) * 0.92 / pin_pairs as f32
                 * curve(
                     note,
                     &[
@@ -1152,10 +1183,13 @@ impl Course {
                         (108, 0.000002),
                     ],
                 ),
-            capo_force: 0.,
-            capo_mobility: 0.000010,
-            capo_load: 0.,
-            capo_flex: if note < 62 {
+            ..Bearing::default()
+        };
+        let capo_rate = 0.46;
+        let capo = Bearing {
+            mobility: 0.000010,
+            rate: capo_rate,
+            flex: if note < 62 {
                 0.
             } else {
                 curve(
@@ -1166,8 +1200,13 @@ impl Course {
                         (96, 0.000041),
                         (108, 0.000009),
                     ],
-                )
+                ) * (1. - capo_rate)
             },
+            ..Bearing::default()
+        };
+        Self {
+            pins,
+            capo,
             duplex: if note < 62 {
                 Vec::new()
             } else {
@@ -1238,9 +1277,8 @@ impl Course {
     }
 
     pub fn clear(&mut self) {
-        self.pin_velocity = 0.;
-        self.capo_force = 0.;
-        self.capo_load = 0.;
+        self.pins.clear();
+        self.capo.clear();
         for end in self.duplex.iter_mut().flatten() {
             end.q = [0.; 4];
             end.v = [0.; 4];
@@ -1351,23 +1389,16 @@ impl Course {
         let [bridge, frame, side] = ends;
         // All wires in this unison and its duplex share a local load
         // in addition to motion at their position on the two bridges.
-        let bridge = bridge + self.pin_velocity;
-        // The front bearing yields more to rapid changes in transverse
-        // force than to a steady pull. Subtract the relaxed load to get
-        // the velocity of a spring and dashpot in parallel. Both adjacent
-        // segments see the same motion and contribute to the next force.
-        self.capo_load += 0.46 * (self.capo_force - self.capo_load);
-        let frame = frame
-            + self.capo_mobility * self.capo_force
-            + self.capo_flex * (self.capo_force - self.capo_load);
+        let bridge = bridge + self.pins.velocity();
+        let frame = frame + self.capo.velocity();
         let mut tail = 0.;
         let mut cap = 0.;
         for [rear, front] in &mut self.duplex {
             tail += rear.step(bridge);
             cap += front.step(frame);
         }
-        self.capo_force = cap;
-        self.pin_velocity = tail * self.pin_mobility;
+        self.capo.force = cap;
+        self.pins.force = tail;
         let loss = if self.held || self.captured || self.undamped {
             [[0.; 2]; 3]
         } else {
@@ -1478,8 +1509,8 @@ impl Course {
         }
         let reaction = impulse / DT;
         a.shank += 0.13 * (reaction - a.shank);
-        self.pin_velocity += loads.bridge * self.pin_mobility;
-        self.capo_force += loads.bearing;
+        self.pins.force += loads.bridge;
+        self.capo.force += loads.bearing;
         loads.duplex = cap;
         loads.key = key;
         loads.bridge += tail;
@@ -1654,9 +1685,8 @@ mod tests {
         // bridge. Include the actual potential energy as the hammer
         // rebounds to the moving lever or the 15 mm backcheck.
         for mut course in super::keyboard() {
-            course.pin_mobility = 0.;
-            course.capo_mobility = 0.;
-            course.capo_flex = 0.;
+            course.pins = super::Bearing::default();
+            course.capo = super::Bearing::default();
             for (velocity, felt) in [(20, 0.21), (80, 1.), (127, 2.4)] {
                 course.clear();
                 course.press(velocity, false);
@@ -1770,12 +1800,34 @@ mod tests {
     }
 
     #[test]
+    fn bridge_pins_release_their_stored_displacement_after_unloading() {
+        let mut keys = super::keyboard();
+        let key = &mut keys[(69 - LOW) as usize];
+        let pin = &mut key.pins;
+        pin.force = 1.;
+        let mut distance = 0.;
+        for _ in 0..48 {
+            distance += (pin.velocity() - pin.mobility) * super::DT;
+        }
+        assert!((distance / (3e-8 * key.scale.length / 0.405) - 1.).abs() < 1e-5);
+        pin.force = 0.;
+        for _ in 0..48 {
+            distance += pin.velocity() * super::DT;
+        }
+        assert!(distance.abs() < 1e-12);
+        pin.force = 1.;
+        pin.velocity();
+        pin.clear();
+        assert_eq!(pin.velocity(), 0.);
+    }
+
+    #[test]
     fn a_flexible_front_bearing_transfers_a_blow_to_the_short_segments() {
         let mut keys = super::keyboard();
         let key = &mut keys[(79 - LOW) as usize];
-        let [flexible, rigid] = [key.capo_flex, 0.].map(|flex| {
+        let [flexible, rigid] = [key.capo.flex, 0.].map(|flex| {
             key.clear();
-            key.capo_flex = flex;
+            key.capo.flex = flex;
             key.press(100, false);
             let mut energy = 0.;
             for _ in 0..4800 {
