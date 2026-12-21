@@ -440,15 +440,17 @@ impl Wire {
                 // The pin supports sideways bending over a slightly
                 // different effective length. The two directions drift
                 // apart faster for high partials.
-                let split = 0.00019 * (1. + 0.39 * seat + 0.35 * (hz * 0.036).sin());
+                let split = 0.00019 * (1. + 0.64 * seat + 0.21 * (hz * 0.036).sin());
                 let ratio = 1. + split * (1. + 0.12 * (n - 1.));
                 let (s, c) = (omega * DT * ratio).sin_cos();
                 lateral.felt_loss[j] = m.felt_loss[j];
-                let ring = (-loss * 0.78 * DT).exp();
+                // Seating also affects how strongly the strike excites
+                // sideways motion and how long that component rings.
+                let ring = (-loss * (0.76 + 0.14 * seat) * DT).exp();
                 lateral.sin[j] = s * ring;
                 lateral.cos[j] = c * ring;
                 lateral.port[j] = m.port[j];
-                lateral.contact[j] = (0.25 + 0.06 * seat) * contact;
+                lateral.contact[j] = (0.24 + 0.11 * seat) * contact;
                 lateral.inverse_omega[j] = (omega * ratio).recip();
             }
         }
@@ -1012,7 +1014,7 @@ impl Course {
         // Limit the beat rate of the outer strings (~0.08–0.12 Hz)
         // rather than applying the same cents spread into the treble.
         let spread = spread.min((86. + 21. * (note as f32 * 1.83).cos()) / scale.hz);
-        let bias = 0.51 + 0.095 * (note as f32 * 2.07).sin();
+        let bias = 0.56 + 0.075 * (note as f32 * 2.07).sin();
         let offsets: &[f32] = match scale.count {
             1 => &[0.],
             2 => &[-0.66, 0.66],
@@ -1044,9 +1046,13 @@ impl Course {
                 (108, 0.16),
             ],
         );
+        // The bass scale estimates local compliance per wound wire.
+        // Its separate pin pairs carry an in-phase load in parallel.
+        // For plain wire the curve already describes a three-wire group.
+        let pin_pairs = if scale.wound { scale.count } else { 1 };
         Self {
             pin_velocity: 0.,
-            pin_mobility: 0.92
+            pin_mobility: 0.92 / pin_pairs as f32
                 * curve(
                     note,
                     &[

@@ -205,6 +205,26 @@ fn accents_have_room_at_the_top_of_the_velocity_range() {
 }
 
 #[test]
+fn bass_sustain_is_continuous_at_wire_count_changes() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Strings,
+        ..Settings::default()
+    });
+    // Check both sides of the single/double and double/triple breaks,
+    // then the transition from wound to plain wire.
+    for note in [28, 29, 33, 34, 40, 41] {
+        piano.silence();
+        piano.note_on(note, 85);
+        let signal = play(&mut piano, RATE * 112 / 100);
+        let attack = power(&signal[RATE / 100..RATE * 13 / 100]);
+        let tail = power(&signal[RATE..]);
+        let db = 10. * (tail / attack).log10();
+        assert!((-12.0..-3.0).contains(&db), "key {note} changed by {db} dB");
+    }
+}
+
+#[test]
 fn held_notes_keep_ringing_past_the_first_second() {
     let mut piano = Piano::new();
     piano.configure(Settings {
