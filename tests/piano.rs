@@ -266,6 +266,32 @@ fn band(window: &[[f32; 2]], center: f32) -> f32 {
 }
 
 #[test]
+fn the_rail_does_not_mask_treble_strikes_at_the_bench() {
+    let mut piano = Piano::new();
+    // A keybed mode near 275 Hz once rivalled the note itself on each
+    // strike. These pitches all leave the rail band clear of the strings.
+    for lid in [0., 1.] {
+        for velocity in [36, 60, 96] {
+            for note in [72, 76, 79, 84, 88] {
+                piano.silence();
+                piano.configure(Settings {
+                    position: Position::Player,
+                    room: 0.38,
+                    lid,
+                    ..Default::default()
+                });
+                piano.note_on(note, velocity);
+                let attack = play(&mut piano, RATE * 40 / 1000);
+                let pitch = 440. * ((note - 69) as f32 / 12.).exp2();
+                // With a 40 ms window these nine bins span 175–375 Hz.
+                let ratio = band(&attack, 250.) / band(&attack, pitch);
+                assert!(ratio < 0.08, "key {note} v{velocity} lid {lid}: {ratio}");
+            }
+        }
+    }
+}
+
+#[test]
 fn softening_the_hammer_does_not_add_an_extra_bright_attack() {
     let mut piano = Piano::new();
     let frames = RATE * 32 / 1000;

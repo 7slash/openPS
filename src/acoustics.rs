@@ -625,6 +625,7 @@ struct Image {
 
 // Half-spacing, distance along the piano and height above the floor.
 const PLAYER: [f32; 3] = [0.09, -0.92, 1.27];
+const STRINGS: [f32; 3] = [0.37, -0.11, 1.16];
 const HALL: [f32; 3] = [0.11, -4.14, 1.4];
 
 fn panel_distances([x, y, z]: [f32; 3]) -> [f32; 2] {
@@ -632,6 +633,32 @@ fn panel_distances([x, y, z]: [f32; 3]) -> [f32; 2] {
     // the panel's midline. Their depths are averaged for direct sound.
     let depth = y.hypot(z - 0.91);
     [(0.42 - x).hypot(depth), (0.42 + x).hypot(depth)]
+}
+
+// Two halves of the key frame, below and in front of the soundboard.
+// Effective source centres in metres. The fallboard screens the action
+// from the bench. The inside pair has a more direct view of the rail.
+struct ActionPickup {
+    distance: [f32; 2],
+    gain: [f32; 2],
+}
+
+impl ActionPickup {
+    fn new([x, y, z]: [f32; 3], aperture: f32, cross: f32) -> Self {
+        let depth = (y + 0.54).hypot(z - 0.79);
+        let distance = [(0.32 - x).hypot(depth), (0.32 + x).hypot(depth)];
+        Self {
+            distance,
+            gain: [
+                aperture * (1. - cross) / distance[0],
+                aperture * cross / distance[1],
+            ],
+        }
+    }
+
+    fn listen(&self, near: &Delay, far: &Delay) -> f32 {
+        self.gain[0] * near.path(self.distance[0]) + self.gain[1] * far.path(self.distance[1])
+    }
 }
 
 fn images(receiver: [f32; 3]) -> [Image; 12] {
@@ -698,8 +725,8 @@ struct Room {
 
 impl Room {
     fn new() -> Self {
-        let images = [PLAYER, [0.37, -0.11, 1.16], HALL]
-            .map(|[x, y, z]| [images([-x, y, z]), images([x, y, z])]);
+        let images =
+            [PLAYER, STRINGS, HALL].map(|[x, y, z]| [images([-x, y, z]), images([x, y, z])]);
         Self {
             images,
             sources: std::array::from_fn(|_| Delay::new(3072)),
@@ -862,7 +889,7 @@ impl Ribs {
             // at its edge. Only the returning waves circulate again.
             let ch = i % 2;
             let patch = 0.45 * source.regions[i];
-            let common = 0.395 * source.panel[ch] + 0.475 * source.case[ch];
+            let common = 0.395 * source.panel[ch] + 0.26 * source.case[ch];
             span.travel
                 .push(edge * (waves[(i + 3) % 8] - mean2 + patch) + direction * common);
             result[i % 2] += edge * waves[i];
@@ -1169,7 +1196,10 @@ pub(super) struct Air {
     hall_paths: [f32; 2],
     body: [Delay; 2],
     local: [Delay; 2],
+    frame: [Delay; 2],
     action: [Delay; 2],
+    action_low: [f32; 2],
+    action_pickups: [ActionPickup; 3],
     mix: [f32; 3],
     target: [f32; 3],
     room: Room,
@@ -1199,7 +1229,14 @@ impl Air {
             ribs: Ribs::new(),
             body: std::array::from_fn(|_| Delay::new(2048)),
             local: std::array::from_fn(|_| Delay::new(256)),
+            frame: std::array::from_fn(|_| Delay::new(1024)),
             action: std::array::from_fn(|_| Delay::new(1024)),
+            action_low: [0.; 2],
+            action_pickups: [
+                ActionPickup::new(PLAYER, 0.116, 0.26),
+                ActionPickup::new(STRINGS, 0.205, 0.12),
+                ActionPickup::new(HALL, 0.17, 0.44),
+            ],
             mix: [1., 0., 0.],
             target: [1., 0., 0.],
             room: Room::new(),
@@ -1216,6 +1253,7 @@ impl Air {
             .body
             .iter_mut()
             .chain(&mut self.local)
+            .chain(&mut self.frame)
             .chain(&mut self.action)
         {
             delay.data.fill(0.);
@@ -1229,6 +1267,7 @@ impl Air {
             path.memory.fill(0.);
         }
         self.shaded = [0.; 2];
+        self.action_low = [0.; 2];
         self.air = [0.; 2];
         self.low = [0.; 2];
         self.slow = [0.; 2];
@@ -1260,9 +1299,14 @@ impl Air {
         let scattered = self.ribs.step(&source);
         for (ch, direct) in source.panel.into_iter().enumerate() {
             let x = 0.725 * direct + 0.27 * scattered[ch];
-            // Bearing motion reaches the rim early. The closed lid
-            // screens the iron frame, while the keybed faces the player.
-            self.action[ch].push(source.case[ch] + (0.24 + 0.76 * lid) * source.frame[ch]);
+            // The lid screens the iron frame. The smaller wooden
+            // action radiates inefficiently at long wavelengths, where
+            // air from opposite faces can flow around its edges. Keep
+            // this estimate out of the strings and the plate return.
+            self.frame[ch].push((0.24 + 0.76 * lid) * source.frame[ch]);
+            let wood = source.case[ch];
+            self.action_low[ch] += 0.06 * (wood - self.action_low[ch]);
+            self.action[ch].push(wood - 0.77 * self.action_low[ch]);
             // Radiation falls off below the first few bending modes.
             self.low[ch] += 0.011 * (x - self.low[ch]);
             let velocity = x - self.low[ch];
@@ -1293,16 +1337,25 @@ impl Air {
         for ch in 0..2 {
             let near = &self.body[ch];
             let far = &self.body[1 - ch];
-            let case = &self.action[ch];
+            let frame = &self.frame[ch];
+            let wood =
+                |pickup: &ActionPickup| pickup.listen(&self.action[ch], &self.action[1 - ch]);
+            let [bench_keys, inside_keys, hall_keys] = self.action_pickups.each_ref().map(wood);
             let side = ch as f32;
             // Effective path lengths in metres, including a lid image
             // source. Gains include aperture, distance and mic sensitivity.
             let panel = near.path(self.player_paths[0]);
             let lid_wave = near.lid_image(lid, 1.31, 0.56 - 0.13 * side);
+            // The bridge also radiates around the rim toward the player.
+            // Let the broad bridge wave arrive behind the direct panel
+            // instead of concentrating that energy in a single lid image.
+            let rim = self.local[ch].path(1.27);
             let bench = 0.64 * panel
-                + (0.055 + 0.078 * lid) * lid_wave
-                + 0.16 * far.path(self.player_paths[1])
-                + 0.56 * case.path(0.72 + 0.04 * side);
+                + (0.068 + 0.052 * lid) * rim
+                + (0.045 + 0.015 * lid) * lid_wave
+                + 0.08 * far.path(self.player_paths[1])
+                + 0.56 * frame.path(0.72 + 0.04 * side)
+                + bench_keys;
             // The interior field already includes travel times from each
             // bridge patch. Delay only the broader panel and case arrivals.
             // Both capsules are level above the broad plane. Putting
@@ -1313,17 +1366,20 @@ impl Air {
                 + 0.567 * self.local[ch].path(distance)
                 + 0.038 * self.local[1 - ch].path(0.96)
                 + 0.135 * near.path(0.63 + 0.046 * side)
-                + 0.325 * case.path(0.46);
+                + 0.325 * frame.path(0.46)
+                + inside_keys;
             // In the hall, the two ears receive nearly the same panel
             // wavefronts, with smaller interaural delays and more room.
             let distant = 0.47 * near.path(self.hall_paths[0])
                 + 0.31 * far.path(self.hall_paths[1])
                 + (0.065 + 0.11 * lid) * near.lid_image(lid, 4.52, 0.62 - 0.17 * side)
-                + 0.16 * case.path(4.63);
+                + 0.16 * frame.path(4.63)
+                + hall_keys;
             stereo[ch] = player * bench + strings * close + hall * distant;
             // The room is excited by the instrument independent of the
             // pickup. Switching positions cannot erase or re-excite a tail.
-            room_drive[ch] = self.body[ch].tap(1) + 0.31 * self.action[ch].tap(1);
+            room_drive[ch] =
+                self.body[ch].tap(1) + 0.31 * self.frame[ch].tap(1) + 0.18 * self.action[ch].tap(1);
         }
         if room == 0. {
             if self.room_active {
@@ -1489,6 +1545,47 @@ mod interior_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wooden_action_has_its_own_distance_and_stereo_width() {
+        let mut air = Air::new();
+        let silent = || Radiation {
+            regions: [0.; 8],
+            panel: [0.; 2],
+            case: [0.; 2],
+            frame: [0.; 2],
+        };
+        let [inside, bench, hall] =
+            [Position::Strings, Position::Player, Position::Hall].map(|position| {
+                air.listen(position, true);
+                let mut first = [usize::MAX; 2];
+                let mut peak = 0_f32;
+                for i in 0..800 {
+                    let mut source = silent();
+                    if i == 0 {
+                        source.case[0] = 1.;
+                    }
+                    for (ch, sample) in air.radiate(source, 0., 0.).into_iter().enumerate() {
+                        if sample.abs() > 1e-5 {
+                            first[ch] = first[ch].min(i);
+                        }
+                        peak = peak.max(sample.abs());
+                    }
+                }
+                assert!(
+                    first[0] < first[1] && first[1] < 800,
+                    "{position:?} {first:?}"
+                );
+                air.clear();
+                for _ in 0..800 {
+                    assert_eq!(air.radiate(silent(), 0., 0.), [0.; 2]);
+                }
+                (first[0], peak, first[1] - first[0])
+            });
+        assert!(inside.0 < bench.0 && bench.0 < hall.0);
+        assert!(inside.1 > bench.1 && bench.1 > hall.1);
+        assert!(inside.2 > bench.2 && bench.2 > hall.2);
+    }
 
     #[test]
     fn plate_paths_arrive_after_local_motion_and_die_away() {

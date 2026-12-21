@@ -63,6 +63,10 @@ impl Keybed {
     }
 
     pub fn drive(&mut self, index: usize, [front, rear]: [f32; 2]) {
+        // The front punching bears directly on the key frame. Only a
+        // fraction of the shank reaction reaches the bed through the
+        // rail brackets and action stack. Keep the two loads distinct.
+        let rear = 0.54 * rear;
         // Sum simultaneous keys along each rail first. Each note now
         // drives fourteen orders, independent of the number of rows.
         for (i, x) in self.across[index].iter().enumerate() {
