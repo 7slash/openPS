@@ -110,11 +110,45 @@ impl<const N: usize> Band<N> {
     }
 }
 
+// A wave confined between two ribs can still travel along them and
+// reflect at the rim. Resolve the first transverse family into standing
+// waves along that strip. The drive and return have identical signs at
+// the bridge, even when the radiating part of the strip moves in reverse.
+struct RibMode {
+    velocity: Band<1>,
+    bridge: f32,
+    radiation: f32,
+}
+
+impl RibMode {
+    fn new([x, y]: [f32; 2], cutoff: f32, order: usize) -> Self {
+        // Approximate the narrowing of the board towards each end.
+        // As in the global plate, the two bending terms combine with
+        // a mixed term from twisting the wood.
+        let length = 1.29 - 0.32 * y.abs();
+        let n = order as f32;
+        let along = 44. * (n / length).powi(2);
+        let hz = (cutoff * cutoff + 0.98 * cutoff * along + along * along).sqrt();
+        let phase = PI * n;
+        let bridge = (phase * (0.5 + x / 1.31)).sin();
+        // Sample both local motion and a patch closer to the middle.
+        // Average over a finite area as the lobes get shorter.
+        let inner = (phase * (0.5 + 0.67 * x / 1.31)).sin();
+        Self {
+            velocity: Band::new(hz, 54. / (1. + hz / 4100.)),
+            bridge,
+            radiation: (0.75 * bridge + 0.45 * inner) / (1. + (hz / 4800.).powi(2)),
+        }
+    }
+}
+
 // Above the plate's transition region bending concentrates between
-// adjacent ribs. Model the first two transverse families in each bay.
-// Closer rib spacing raises the cutoff as inverse spacing squared.
+// adjacent ribs. Closer spacing raises the cutoff as inverse spacing
+// squared. Two broad bands account for unresolved and leaking modes.
 struct Bay {
     bending: [Band<1>; 2],
+    modes: [RibMode; 10],
+    exposure: f32,
     pan: [f32; 2],
 }
 
@@ -125,8 +159,21 @@ impl Bay {
         let angle = [0.30_f32, 0.46, 0.53, 0.66, 0.86, 1.02, 1.17, 1.30][i];
         Self {
             bending: [Band::new(f, 3.7), Band::new(f * 3.64, 2.3)],
+            modes: std::array::from_fn(|j| RibMode::new(BRIDGE[i], f, j + 1)),
+            // The crossing bass strings and plate screen the far patches.
+            exposure: (0.48 - 0.86 * BRIDGE[i][1]).clamp(0., 1.),
             pan: [angle.cos(), angle.sin()],
         }
+    }
+
+    fn resolve(&mut self, force: f32) -> (f32, f32) {
+        let (mut motion, mut sound) = (0., 0.);
+        for mode in &mut self.modes {
+            let velocity = mode.velocity.step(0, mode.bridge * force);
+            motion += velocity * mode.bridge;
+            sound += velocity * mode.radiation;
+        }
+        (motion, sound)
     }
 }
 
@@ -261,6 +308,10 @@ impl Board {
             b.z2 = [0.; 8];
         }
         for bay in &mut self.bays {
+            for mode in &mut bay.modes {
+                mode.velocity.z1 = [0.];
+                mode.velocity.z2 = [0.];
+            }
             for b in &mut bay.bending {
                 b.z1 = [0.];
                 b.z2 = [0.];
@@ -323,6 +374,7 @@ impl Board {
         for (i, bay) in self.bays.iter_mut().enumerate() {
             let [crown, low, body, mid, high] = self.local.each_mut().map(|b| b.step(i, force[i]));
             let [first, second] = bay.bending.each_mut().map(|b| b.step(0, force[i]));
+            let (motion, sound) = bay.resolve(force[i]);
             // All residues in the driving-point response are positive.
             // A rib resonance changes the load on the wire as well as
             // the sound projected towards the microphones.
@@ -333,17 +385,25 @@ impl Board {
                 + 0.000_048 * body
                 + 0.000_040 * mid
                 + 0.000_038 * high
-                + 0.000_030 * first
-                + 0.000_020 * second;
-            let rib = 0.50 * first + 0.28 * second;
-            let diffuse = 1.50 * low + 0.78 * body + 1.20 * mid + 0.85 * high + rib;
-            let local = 1.14 * low
+                + 0.000_020 * first
+                + 0.000_018 * second
+                + 0.000_014 * motion;
+            let open = bay.exposure;
+            let rib = 0.32 * first + 0.20 * second + (0.64 + 1.74 * open) * sound;
+            let diffuse = 1.50 * low
+                + 0.78 * body
+                + 1.20 * mid
+                + 0.85 * high
+                + open * (0.31 * mid + 0.59 * high - 0.08 * body)
+                + rib;
+            let local = 1.10 * low
                 + 0.69 * crown
-                + 1.20 * body
-                + 0.97 * mid
-                + 0.93 * high
+                + 1.10 * body
+                + 1.09 * mid
+                + 1.07 * high
+                + open * (0.60 * mid + 0.79 * high - 0.27 * body)
                 + rib
-                + 5200. * response[i];
+                + 4650. * response[i];
             // Effective radiating aperture as seen from inside. The
             // bass bridge is set back under the crossing strings and
             // iron plate. The short treble end faces the open side.
@@ -403,6 +463,33 @@ mod bridge_tests {
             }
             let power = field.iter().zip(velocity).map(|(f, v)| f * v).sum::<f32>();
             assert!((force * pin.sample(&velocity) - power).abs() < 2e-7);
+        }
+    }
+
+    #[test]
+    fn rib_motion_absorbs_work_and_the_unforced_strips_decay() {
+        for (i, _) in BRIDGE.iter().enumerate() {
+            let mut bay = Bay::new(i);
+            let mut work = 0.;
+            let mut ring = 0.;
+            let mut tail = 0.;
+            for j in 0..RATE / 4 {
+                let force = if j < 480 {
+                    (TAU * (900. + 3. * j as f32) * j as f32 * DT).sin()
+                } else {
+                    0.
+                };
+                let (motion, sound) = bay.resolve(force);
+                work += motion * force;
+                if (480..960).contains(&j) {
+                    ring += sound * sound;
+                }
+                if j >= RATE / 4 - 480 {
+                    tail += sound * sound;
+                }
+            }
+            assert!(work > 0. && ring > 1e-5, "missing response in bay {i}");
+            assert!(tail < ring * 1e-8, "undamped resonance in bay {i}");
         }
     }
 
@@ -1027,6 +1114,7 @@ pub(super) struct Air {
     interior: Interior,
     ribs: Ribs,
     panel: [PanelPath; 2],
+    close_panel: [PanelPath; 2],
     player_paths: [f32; 2],
     hall_paths: [f32; 2],
     body: [Delay; 2],
@@ -1053,6 +1141,7 @@ impl Air {
             // Both broad areas move on the same plate. A large arbitrary
             // delay difference here cancels middle notes in the mono sum.
             panel: [1.23, 1.21].map(PanelPath::new),
+            close_panel: [0.73, 0.756].map(PanelPath::new),
             player_paths: panel_distances(PLAYER),
             hall_paths: panel_distances(HALL),
             ribs: Ribs::new(),
@@ -1084,7 +1173,7 @@ impl Air {
         self.room.clear();
         self.room_active = false;
         self.ribs.clear();
-        for path in &mut self.panel {
+        for path in self.panel.iter_mut().chain(&mut self.close_panel) {
             path.memory.fill(0.);
         }
         self.shaded = [0.; 2];
@@ -1137,7 +1226,11 @@ impl Air {
             self.shaded[ch] += 0.083 * (outgoing - self.shaded[ch]);
             let transmitted = self.shaded[ch] * (0.76 + 0.24 * lid)
                 + (outgoing - self.shaded[ch]) * (0.28 + 0.72 * lid);
-            self.local[ch].push(0.81 * plane[ch] + 0.24 * pressure + 0.105 * scattered[ch]);
+            // The broad wavefront builds as bending spreads out from
+            // the bridge. Local air rays and rim returns already carry
+            // their own propagation delays. Keep those paths separate.
+            let broad = self.close_panel[ch].step(0.83 * plane[ch] + 0.28 * pressure);
+            self.local[ch].push(broad + 0.15 * scattered[ch]);
             self.air[ch] += 0.22 * (transmitted - self.air[ch]);
             self.body[ch].push(self.panel[ch].step(self.air[ch]));
         }
@@ -1164,7 +1257,7 @@ impl Air {
             let close = 0.126 * inside[ch]
                 + 0.59 * self.local[ch].path(distance)
                 + 0.04 * self.local[1 - ch].path(0.96)
-                + 0.165 * near.path(0.63 + 0.046 * side)
+                + 0.12 * near.path(0.63 + 0.046 * side)
                 + 0.37 * case.path(0.46);
             // In the hall, the two ears receive nearly the same panel
             // wavefronts, with smaller interaural delays and more room.
