@@ -65,6 +65,8 @@ The second command builds a locally signed application for the current Mac archi
 ```sh
 cargo run --release --offline
 cargo run --release --offline -- --render demo.wav
+cargo run --release --offline -- --study study.wav
+cargo run --release --offline -- --study study-room.wav 38
 cargo run --release --offline -- --preview
 cargo test --offline
 cargo run --release --offline --example diagnose
@@ -72,6 +74,8 @@ cargo clippy --offline --all-targets -- -D warnings
 ```
 
 The [diagnostic program](examples/diagnose.rs) compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. It runs offline with no audio device or reference files. See the [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
+
+The 19-second listening study uses Strings. The optional final argument sets Room from 0 to 100 percent for that render only. It defaults to zero. Compare the repeated F5 and climbing treble at the start, the run above a sustained A1 at 3.2 seconds, rolled chords from 6.2 seconds, and the final release at 18.1 seconds. Keep the playback level fixed between renders. Both WAV commands overwrite the specified output file.
 
 The render command writes a 15-second, 48 kHz stereo PCM performance to the specified file, replacing it if it already exists. The offline path uses the portable engine. The preview command renders the window offscreen to openps-preview.png on macOS. Set OPENPS_PREVIEW to choose another path.
 

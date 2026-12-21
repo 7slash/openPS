@@ -1,17 +1,14 @@
-//! Small original performance for comparing successive model changes.
-//! The performance uses the same dry default settings as the app.
+//! Original performances for comparing successive model changes offline.
 use openps::{Piano, RATE};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-pub fn demo(path: &Path) -> io::Result<()> {
-    const BEAT: usize = RATE * 3 / 8;
-    const FRAMES: usize = BEAT * 40;
-    const BYTES: u32 = (FRAMES * 4) as u32;
+fn wave(path: &Path, frames: usize) -> io::Result<BufWriter<File>> {
+    let bytes = (frames * 4) as u32;
     let mut file = BufWriter::new(File::create(path)?);
     file.write_all(b"RIFF")?;
-    file.write_all(&(36 + BYTES).to_le_bytes())?;
+    file.write_all(&(36 + bytes).to_le_bytes())?;
     file.write_all(b"WAVEfmt ")?;
     file.write_all(&16u32.to_le_bytes())?;
     file.write_all(&1u16.to_le_bytes())?;
@@ -21,7 +18,20 @@ pub fn demo(path: &Path) -> io::Result<()> {
     file.write_all(&4u16.to_le_bytes())?;
     file.write_all(&16u16.to_le_bytes())?;
     file.write_all(b"data")?;
-    file.write_all(&BYTES.to_le_bytes())?;
+    file.write_all(&bytes.to_le_bytes())?;
+    Ok(file)
+}
+
+fn write_frames(file: &mut impl Write, frames: &[[f32; 2]]) -> io::Result<()> {
+    for sample in frames.iter().flatten() {
+        file.write_all(&((sample * 32767.).round() as i16).to_le_bytes())?;
+    }
+    Ok(())
+}
+
+pub fn demo(path: &Path) -> io::Result<()> {
+    const BEAT: usize = RATE * 3 / 8;
+    let mut file = wave(path, BEAT * 40)?;
     let mut piano = Piano::new();
     piano.configure(crate::standalone_settings());
     let mut buf = vec![[0.; 2]; BEAT];
@@ -78,11 +88,157 @@ pub fn demo(path: &Path) -> io::Result<()> {
                 piano.note_off(note);
             }
         }
-        for frame in &buf {
-            for sample in frame {
-                file.write_all(&((sample * 32767.).round() as i16).to_le_bytes())?;
-            }
-        }
+        write_frames(&mut file, &buf)?;
     }
     file.flush()
+}
+
+#[derive(Clone, Copy)]
+enum Event {
+    Key(u8, u8),
+    Sustain(u8),
+}
+
+// A fixed score in milliseconds. Include unpedalled repeats, a run over
+// held bass, spread chords with pedal changes and an exposed final decay.
+fn score() -> Vec<(usize, Event)> {
+    let mut events = Vec::new();
+    let mut note = |ms, key, velocity, length: usize| {
+        events.push((ms, Event::Key(key, velocity)));
+        events.push((ms + length, Event::Key(key, 0)));
+    };
+    let opening = [
+        (77, 45),
+        (77, 69),
+        (77, 98),
+        (79, 83),
+        (81, 75),
+        (84, 95),
+        (91, 88),
+        (96, 104),
+    ];
+    for (i, (key, v)) in opening.into_iter().enumerate() {
+        note(60 + i * 295, key, v, if i == 7 { 710 } else { 161 });
+    }
+    let run = [
+        (33, 72),
+        (52, 58),
+        (60, 65),
+        (64, 71),
+        (71, 69),
+        (76, 83),
+        (79, 85),
+        (83, 76),
+        (84, 93),
+        (88, 91),
+        (86, 68),
+        (83, 72),
+        (79, 64),
+        (76, 59),
+        (71, 60),
+        (67, 52),
+    ];
+    for (i, (key, v)) in run.into_iter().enumerate() {
+        let rubato = [0, 8, 15, 7, 4, 9, 1, 4][i % 8];
+        note(3175 + i * 172 + rubato, key, v, 230);
+    }
+    let chords = [
+        (6190, [29, 48, 57, 64, 67, 72]),
+        (7740, [36, 48, 55, 62, 64, 71]),
+        (9360, [31, 50, 59, 62, 67, 69]),
+        (11240, [33, 52, 60, 64, 71, 76]),
+    ];
+    for (ms, chord) in chords {
+        for (i, key) in chord.into_iter().enumerate() {
+            note(
+                ms + [0, 24, 47, 77, 100, 117][i],
+                key,
+                [67, 51, 55, 52, 58, 76][i],
+                850,
+            );
+        }
+    }
+    let descent = [
+        (79, 94),
+        (76, 85),
+        (72, 78),
+        (71, 69),
+        (69, 67),
+        (67, 64),
+        (64, 55),
+        (60, 49),
+    ];
+    for (i, (key, v)) in descent.into_iter().enumerate() {
+        note(13150 + i * 219, key, v, 187);
+    }
+    for (i, key) in [33, 52, 59, 60, 64, 69].into_iter().enumerate() {
+        note(15100 + i * 53, key, [52, 44, 39, 46, 49, 58][i], 1040);
+    }
+    for (down, up) in [
+        (3140, 6140),
+        (6270, 7760),
+        (7810, 9370),
+        (9420, 11250),
+        (11310, 13000),
+        (15210, 18100),
+    ] {
+        events.push((down, Event::Sustain(127)));
+        events.push((up, Event::Sustain(0)));
+    }
+    events.sort_by_key(|e| e.0);
+    events
+}
+
+pub fn study(path: &Path, room: u8) -> io::Result<()> {
+    let mut piano = Piano::new();
+    piano.configure(openps::Settings {
+        room: f32::from(room) / 100.,
+        ..crate::standalone_settings()
+    });
+    let mut frames = vec![[0.; 2]; 19 * RATE];
+    let mut cursor = 0;
+    for (ms, event) in score() {
+        let end = ms * RATE / 1000;
+        piano.render(&mut frames[cursor..end]);
+        match event {
+            Event::Key(key, velocity) => piano.note_on(key, velocity),
+            Event::Sustain(value) => piano.pedal(64, value),
+        }
+        cursor = end;
+    }
+    piano.render(&mut frames[cursor..]);
+    let mut file = wave(path, frames.len())?;
+    write_frames(&mut file, &frames)?;
+    file.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn study_releases_every_key_and_leaves_time_for_the_tail() {
+        let mut held = [false; 128];
+        let mut pedal = 0;
+        let mut previous = 0;
+        for (time, event) in score() {
+            assert!(time >= previous && time <= 18100);
+            previous = time;
+            match event {
+                Event::Key(key, v) => {
+                    assert!((openps::LOW..=openps::HIGH).contains(&key));
+                    assert!(v <= 127);
+                    let down = &mut held[key as usize];
+                    assert_ne!(*down, v > 0);
+                    *down = v > 0;
+                }
+                Event::Sustain(value) => {
+                    assert_ne!(pedal, value);
+                    pedal = value;
+                }
+            }
+        }
+        assert!(!held.into_iter().any(|down| down));
+        assert_eq!(pedal, 0);
+    }
 }
