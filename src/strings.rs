@@ -1220,10 +1220,15 @@ impl Course {
                 (108, 0.16),
             ],
         );
-        // The bass scale estimates local compliance per wound wire.
-        // Its separate pin pairs carry an in-phase load in parallel.
-        // For plain wire the curve already describes a three-wire group.
-        let pin_pairs = if scale.wound { scale.count } else { 1 };
+        // In the wound section, estimate up to two independent bearing
+        // areas across the bridge cap. A third wire still loads the cap,
+        // but shares its footprint. Refer only that fraction of mobility
+        // to the board. The same lever acts on force and return velocity,
+        // so its square is the mobility fraction.
+        // The plain-wire curve already describes a complete unison.
+        let bass_wires = if scale.wound { scale.count } else { 1 };
+        let bearing_areas = bass_wires.min(2) as f32;
+        let leverage = leverage * (bearing_areas / bass_wires as f32).sqrt();
         // Estimate the extra compliance in m/N for a 405 mm wire.
         // Displacement = compliance * relaxed force, so the velocity
         // coefficient is compliance * relaxation rate / step duration.
@@ -1232,7 +1237,7 @@ impl Course {
         let pins = Bearing {
             rate,
             flex: compliance * rate / DT,
-            mobility: (1. - 0.18 * middle) * 0.92 / pin_pairs as f32
+            mobility: (1. - 0.18 * middle) * 0.92 / bearing_areas
                 * curve(
                     note,
                     &[

@@ -205,6 +205,43 @@ fn accents_have_room_at_the_top_of_the_velocity_range() {
 }
 
 #[test]
+fn the_three_wire_bass_does_not_jump_out_at_the_bench() {
+    // Compare five two-wire bass notes, seven three-wire bass notes,
+    // and the first five plain-wire notes. A single key can sit on a
+    // soundboard resonance, so compare typical levels across each group.
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        felt: 1.,
+        room: 0.38,
+        ..Settings::default()
+    });
+    let ms = RATE / 1000;
+    for velocity in [45, 77, 110] {
+        let mut levels = Vec::new();
+        for key in 29..=45 {
+            piano.silence();
+            piano.note_on(key, velocity);
+            let signal = play(&mut piano, 242 * ms);
+            levels.push([power(&signal[5 * ms..63 * ms]), power(&signal[110 * ms..])]);
+        }
+        for (window, limit) in [(0, 1.), (1, 3.)] {
+            let median_db = |group: &[[f32; 2]]| {
+                let mut sorted: Vec<_> = group.iter().map(|x| x[window]).collect();
+                sorted.sort_by(f32::total_cmp);
+                10. * sorted[sorted.len() / 2].log10()
+            };
+            let side = 0.5 * (median_db(&levels[..5]) + median_db(&levels[12..]));
+            let excess = median_db(&levels[5..12]) - side;
+            assert!(
+                excess.abs() < limit,
+                "velocity {velocity}, window {window}, bass step {excess} dB"
+            );
+        }
+    }
+}
+
+#[test]
 fn bass_sustain_is_continuous_at_wire_count_changes() {
     let mut piano = Piano::new();
     piano.configure(Settings {
