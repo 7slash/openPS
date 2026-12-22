@@ -6,7 +6,7 @@ mod offline;
 mod wave;
 
 // A single number has always selected room level. Keep that convention
-// and make lid position the optional second percentage on both scores.
+// and make lid position the optional second percentage on each score.
 fn render_levels(
     mut args: impl Iterator<Item = std::ffi::OsString>,
     default_room: u8,
@@ -27,26 +27,19 @@ fn main() -> Result<(), String> {
         let path = args.next().ok_or("Usage: openps --render FILE.wav")?;
         return offline::demo(std::path::Path::new(&path)).map_err(|e| e.to_string());
     }
-    let concert = flag.as_deref() == Some("--concert".as_ref());
-    if concert || flag.as_deref() == Some("--study".as_ref()) {
-        let (usage, default_room) = if concert {
-            (
-                "Usage: openps --concert FILE.wav [ROOM_PERCENT [LID_PERCENT]] (0–100)",
-                68,
-            )
-        } else {
-            (
-                "Usage: openps --study FILE.wav [ROOM_PERCENT [LID_PERCENT]] (0–100)",
-                0,
-            )
-        };
-        let path = args.next().ok_or(usage)?;
-        let (room, lid) = render_levels(args, default_room).ok_or(usage)?;
-        let render = if concert {
-            offline::concert
-        } else {
-            offline::study
-        };
+    type Render = fn(&std::path::Path, u8, u8) -> std::io::Result<()>;
+    let name = flag.as_deref().and_then(|s| s.to_str()).unwrap_or_default();
+    let score: Option<(Render, u8)> = match name {
+        "--concert" => Some((offline::concert, 68)),
+        "--study" => Some((offline::study, 0)),
+        "--singles" => Some((offline::singles, 0)),
+        _ => None,
+    };
+    if let Some((render, default_room)) = score {
+        let usage =
+            || format!("Usage: openps {name} FILE.wav [ROOM_PERCENT [LID_PERCENT]] (0–100)");
+        let path = args.next().ok_or_else(usage)?;
+        let (room, lid) = render_levels(args, default_room).ok_or_else(usage)?;
         return render(std::path::Path::new(&path), room, lid).map_err(|e| e.to_string());
     }
     let preview = flag.as_deref() == Some("--preview".as_ref());
@@ -54,6 +47,7 @@ fn main() -> Result<(), String> {
         println!(
             "openps                               Play the piano (macOS)\n\
              openps --render FILE                 Write a stereo demo WAV\n\
+             openps --singles FILE [ROOM [LID]]   Write isolated keys at the bench\n\
              openps --study FILE [ROOM [LID]]     Write the listening study WAV\n\
              openps --concert FILE [ROOM [LID]]   Write December Light to WAV\n\
              openps --preview                     Save an offscreen PNG (macOS)\n\n\

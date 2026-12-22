@@ -188,6 +188,37 @@ fn score() -> Vec<(usize, Event)> {
     events
 }
 
+// Leave a gap after each damper returns. Keep touch constant across
+// registers, then repeat two pitches across the dynamic range.
+fn isolated_keys() -> Vec<(usize, Event)> {
+    let scale = [60, 64, 67, 69, 72, 76, 79, 84].map(|key| (key, 74));
+    let touch = [69, 76]
+        .into_iter()
+        .flat_map(|key| [48, 74, 114].map(|v| (key, v)));
+    let mut events = Vec::new();
+    for (i, (key, velocity)) in scale.into_iter().chain(touch).enumerate() {
+        let start = 180 + i * 1600;
+        events.push((start, Event::Key(key, velocity)));
+        events.push((start + 1050, Event::Release(key, 55)));
+    }
+    events
+}
+
+pub fn singles(path: &Path, room: u8, lid: u8) -> io::Result<()> {
+    perform(
+        path,
+        isolated_keys(),
+        24,
+        Settings {
+            position: Position::Player,
+            felt: 1.,
+            ..Settings::default()
+        },
+        room,
+        lid,
+    )
+}
+
 pub fn study(path: &Path, room: u8, lid: u8) -> io::Result<()> {
     perform(path, score(), 19, close_settings(), room, lid)
 }
@@ -269,6 +300,26 @@ mod tests {
         }
         assert!(!held.into_iter().any(|down| down));
         assert_eq!(pedals, [0; 128]);
+    }
+
+    #[test]
+    fn isolated_keys_have_no_pedal_or_overlapping_strikes() {
+        let events = isolated_keys();
+        assert_eq!(events.len(), 28);
+        let mut last = 0;
+        for pair in events.as_chunks::<2>().0 {
+            let [
+                (start, Event::Key(key, _)),
+                (end, Event::Release(released, _)),
+            ] = pair
+            else {
+                panic!("expected one press and release");
+            };
+            assert_eq!(key, released);
+            assert!(*start > last && end > start);
+            last = *end;
+        }
+        check_performance(events, 23_000);
     }
 
     #[test]
