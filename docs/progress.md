@@ -11,7 +11,7 @@ The goal is a playable acoustic concert grand made entirely with physical modeli
 
 ## Next listening session
 
-Use the [build and diagnostic commands](../README.md#build-and-test). Keep Strings, open lid, default felt and Room at zero. Compare the same passages at matched levels.
+Use the [build and diagnostic commands](../README.md#build-and-test). For live playing, start in Player with an open lid and 100% harder felt. Alternate between Room off and 38%. Play a low major chord starting on A1, then transpose it a semitone at a time through E2. Listen for the relation between the first strike and the sound that follows. For the earlier close comparison use Strings, balanced felt, open lid and Room at zero.
 
 1. Repeat F5, G5 and C6 softly and forcefully. Listen for a sharp mechanical attack, excessive purity in the upper notes and inconsistent accents.
 2. Hold A4 and G5 for five seconds. Listen for a gap between the initial sound and tail. Try the same notes under a sustained bass chord.
@@ -111,3 +111,12 @@ A separate rim arrival at Player reduces cancellations with the lid image. Acros
 The host test compares the full recorded signal with direct rendering through a pickup switch and a lid change. A separate local run sent injected MIDI through the live callback and saved 1,161,482 stereo frames. It included the reconstructed notes, repeated strikes, overlapping chords and pedal changes. Every 24-bit sample agreed with direct rendering to within half a quantization step. The test silenced the output after capture. It used no physical MIDI keyboard.
 
 On the development Mac, all 2,269 callbacks finished within budget with blocks up to 512 frames. The mean was 3.13 ms and the longest was 6.04 ms. In three separate 128-frame timing runs at Strings with Room off, there were no missed deadlines for 8, 20 or 40 simultaneous notes. A simultaneous 88-key strike exceeded the 2.67 ms budget on 9 of 1,125 blocks. Hardware and background load affect these figures.
+
+
+## Playing from the bench
+
+The app now starts at the Player position with the firmest felt setting. The control still covers its original range. The [bass bridge adjustment and short-string measurements](model.md#balance-at-the-wound-bass-break) separate the effect of this preference from changes in the physical model. A particularly soft six-key run in Strings ruled out moving the whole upper strike line toward the capo.
+
+The [piano view](../README.md#piano-artwork) now shows the same grand with the lid shut, on the short prop or fully open. Both keyboards show held notes. Visible sections of the corresponding strings light up when the lid is raised.
+
+With Player, open lid, Room at 38% and hardest felt, a release timing run met all 375 block deadlines for each of the 8-, 20- and 40-note chords. Three blocks ran late in the simultaneous 88-key stress test. The native silent callback test recorded 9,216 frames. No physical MIDI device was connected for the test.

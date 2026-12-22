@@ -44,11 +44,11 @@ Use the three buttons under **Lid position**. Switch while holding a chord to he
 
 | Position | What you hear |
 |---|---|
-| **Player** | At the bench, with the hammer rail screened by the case and sound arriving from the board, rim and lid. |
-| **Strings** (app default) | A wide pair above the strings, inside the lid. The direct sound arrives earlier and stays clear even with the lid closed. |
+| **Player** (app default) | At the bench, with the hammer rail screened by the case and sound arriving from the board, rim and lid. |
+| **Strings** | A wide pair above the strings, inside the lid. The direct sound arrives earlier and stays clear even with the lid closed. |
 | **Hall** | A pair about four metres away. A narrower image, a softer attack and stronger reflections when Room is enabled. |
 
-**Room starts at 0%** in all three positions. The dry signal includes the soundboard, case, lid and direct air paths. Turn Room up to enable the simulated room. Returning it to zero fades the reflections out and clears their history. The standalone app and its offline demo start in Strings. The Rust library retains Player as its default for existing callers.
+**Room starts at 0%** in all three positions. The dry signal includes the soundboard, case, lid and direct air paths. Turn Room up to enable the simulated room. Returning it to zero fades the reflections out and clears their history. The app opens with **Player**, the lid open and Hammer felt at **100% harder**. Turn Hammer felt back to **Balanced** and select **Strings** to revisit the previous starting sound. The library and offline scores still use balanced felt. The short demo and listening study use Strings, and the concert uses Player.
 
 ### Pedal sounds
 
@@ -87,9 +87,9 @@ cargo run --release --offline --example timing
 cargo clippy --offline --all-targets -- -D warnings
 ```
 
-The [diagnostic program](examples/diagnose.rs) measures the first 32 ms of the attack separately from the body of the note, compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. The [action balance check](docs/model.md#action-balance-at-the-player) tracks the low thump beneath a treble note at all three positions with Room at 38%. The program runs offline with no audio device or reference files. See the [attack measurements](docs/model.md#pressure-across-the-ribs-and-the-first-32-ms) and [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
+The [diagnostic program](examples/diagnose.rs) opens with [low chords and treble decay at the bench](docs/model.md#balance-at-the-wound-bass-break). It also measures the first 32 ms of the attack separately from the body of the note, compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. The [action balance check](docs/model.md#action-balance-at-the-player) tracks the low thump beneath a treble note at all three positions with Room at 38%. The program runs offline with no audio device or reference files. See the [attack measurements](docs/model.md#pressure-across-the-ribs-and-the-first-32-ms) and [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
 
-The [timing example](examples/timing.rs) measures how long the engine takes to render 128-frame blocks after a simultaneous strike of 8, 20, 40 or 88 keys with full sustain. It reports the slowest block and how many took longer than 2.67 ms. It runs without audio hardware. Compare release builds with similar background load.
+The [timing example](examples/timing.rs) measures how long the engine takes to render 128-frame blocks after a simultaneous strike of 8, 20, 40 or 88 keys with full sustain. It checks both Strings with balanced felt and no room, and Player with 100% harder felt and Room at 38%. It reports the slowest block and how many took longer than 2.67 ms. It runs without audio hardware. Compare release builds with similar background load.
 
 The 37-second concert demo, [*December Light*](src/offline/concert.rs), is an original solo in 6/8. It uses Player, Volume 92% and Room 68%. Listen for the single-line pickup, bass and melody balance, the wider chords from 17 seconds and the una corda return at 24 seconds. The last pedal release is at 35.34 seconds. All sound comes from the piano engine.
 
@@ -105,6 +105,18 @@ An additional opt-in test opens CoreMIDI and runs the actual audio callback. It 
 
 ```sh
 cargo test --offline --bin openps native_host_callbacks -- --ignored --nocapture
+```
+
+### Piano artwork
+
+The [grand piano renderer](examples/portrait.rs) builds the case, strings, plate, keys, dampers, pedals and lid in three dimensions. It ray traces a fixed view for each lid position offline. The app loads each view on first use and projects live key and wire highlights from the paired `.marks` file. The visibility test clips wires behind the case, lid, struts and braces. The audio thread never touches these assets.
+
+The repository includes the finished views. To regenerate the open view on macOS, run the commands below. Use `half` with angle setting `0.5` or `shut` with `0` for the others. The last two numbers set the image width and samples along each pixel axis. Keep each PNG and its projection data together when updating the app.
+
+```sh
+cargo run --release --offline --example portrait -- target/open.tga 1 1920 7
+sips -s format png target/open.tga --out macos/grand/open.png
+cp target/open.marks macos/grand/open.marks
 ```
 
 ## Architecture and safety
