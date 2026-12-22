@@ -560,6 +560,31 @@ fn top_octave_reserves_its_full_voice_for_accents_at_the_bench() {
 }
 
 #[test]
+fn each_top_octave_strike_settles_into_a_ring_without_room_or_key_up() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        lid: 1.,
+        room: 0.,
+        felt: 1.,
+        volume: 0.76,
+    });
+    let ms = RATE / 1000;
+    for note in 96..=HIGH {
+        piano.silence();
+        piano.note_on(note, 70);
+        let sound = play(&mut piano, 300 * ms);
+        let strike = power(&sound[10 * ms..70 * ms]);
+        let early = power(&sound[70 * ms..190 * ms]) / strike;
+        let ring = power(&sound[180 * ms..]) / strike;
+        // A single sympathetic resonance used to make E7 swell after
+        // the attack even though the median of the octave sounded fine.
+        assert!(early < 0.72, "MIDI {note} early power ratio {early}");
+        assert!((0.07..0.4).contains(&ring), "MIDI {note} ring ratio {ring}");
+    }
+}
+
+#[test]
 fn undamped_treble_settles_after_a_hard_strike_at_the_bench() {
     let mut piano = Piano::new();
     piano.configure(Settings {

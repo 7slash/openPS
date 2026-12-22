@@ -22,6 +22,7 @@ struct Scale {
     speed_ratio: f32,
     fibre_stiffness: f32,
     patch_ratio: f32,
+    short: f32,
     upper_weight: f32,
     touch: [f32; 2],
     quadratic: f32,
@@ -62,8 +63,9 @@ impl Scale {
         // alone, lift the melody slightly and give the short hammers
         // more room for accents. The two limits blend with key velocity.
         let melody =
-            ((note as f32 - 48.) / 11.).clamp(0., 1.) * ((77. - note as f32) / 8.).clamp(0., 1.);
+            ((note as f32 - 52.) / 8.).clamp(0., 1.) * ((77. - note as f32) / 8.).clamp(0., 1.);
         let high = ((note as f32 - 77.) / 16.).clamp(0., 1.);
+        let short = ((note as f32 - 88.) / 15.).clamp(0., 1.);
         // The rapid surface response is strongest in the plain wire
         // scale. Fade into the much stiffer, shallower treble hammers.
         let fibre =
@@ -161,7 +163,10 @@ impl Scale {
             // Relaxation stiffness in N/mm. The low-rate limit of this
             // branch is approximately 5.4 N s/m at full contact area.
             fibre_stiffness: 5.4 * fibre * (1. - 0.53 * singing) * fibre_rate() / (1000. * DT),
-            patch_ratio: 1. + 0.12 * middle,
+            // The width of the felt footprint falls more slowly than
+            // head mass at the top. Average over more of the short wire.
+            patch_ratio: 1. + 0.12 * middle + 0.65 * short,
+            short,
             hammer_g: mass_ratio
                 * curve(
                     note,
@@ -1271,10 +1276,16 @@ impl Course {
         let cap = treble.powi(2) * (-(note as f32 - 90.).max(0.) / 3.8).exp2();
         let compliance = 3e-8 * (middle + 2. * cap) * (scale.length / 0.405);
         let rate = 1. - (-TAU * 5500. * DT).exp();
+        // The common bearing still yields to the shortest unisons
+        // after the broad panel contribution has fallen away. Taper
+        // this local loss again as the pins approach the rim.
+        let end =
+            ((note as f32 - 96.) / 5.).clamp(0., 1.) * ((110. - note as f32) / 5.).clamp(0., 1.);
         let pins = Bearing {
             rate,
             flex: compliance * rate / DT,
             mobility: 0.000_165 * cap
+                + 0.000_035 * end
                 + (1. - 0.18 * middle) * 0.92 / bearing_areas
                     * curve(
                         note,
@@ -1317,14 +1328,16 @@ impl Course {
             duplex: if note < 62 {
                 Vec::new()
             } else {
-                // Fixed, slightly staggered lengths. The offsets in cents
-                // approximate variation across unisons and bridge pins.
+                // The front segments follow a separate bearing. Retain
+                // their within-unison stagger but only a small fraction of
+                // the rear pin offset. The previous strong correlation
+                // clustered several sympathetic modes near 2.66 kHz.
                 let group = 37. + 29. * (note as f32 * 1.31).sin();
                 [-13., 0., 12.]
                     .map(|offset| {
                         [
                             Duplex::new(note, &scale, group + offset, false),
-                            Duplex::new(note, &scale, -0.52 * group + 1.35 * offset, true),
+                            Duplex::new(note, &scale, -0.05 * group + 1.35 * offset, true),
                         ]
                     })
                     .into()
@@ -1378,7 +1391,8 @@ impl Course {
         // Estimate the transfer from the shank through the action
         // mounts near the treble cheek. Harder blows compress the
         // mounting felt more. Use incident speed before rebound.
-        self.action.mount = self.treble * (0.20 + 0.29 * self.action.speed).min(1.);
+        let compression = self.treble * (0.20 + 0.29 * self.action.speed).min(1.);
+        self.action.mount = compression * (1. + 0.92 * self.scale.short * compression);
         self.key.accelerate(self.action.key_speed);
         self.damper.raise();
     }
