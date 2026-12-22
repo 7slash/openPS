@@ -50,6 +50,12 @@ The [register adjustment](docs/model.md#touch-across-the-keyboard) gives the top
 
 Version 0.8 models the bass and long bridges at eight locations. The strings, soundboard and air under the lid push back on each other. Try holding A4 and G5 for five seconds in Strings with Room at zero, then playing a bass octave under the sustain pedal. Repeat a note softly, then at MIDI velocities 95, 110 and 127. The hammer felt spreads under pressure and the action keeps moving between strikes. The felt control changes how the hammer compresses. The MIDI curve sets how easily you reach that range from your controller.
 
+### Camera angle
+
+Choose **Side** for the whole instrument or **Front** to face the keys and see the strings from above. You can switch cameras while playing. The angle changes only the picture. The **Listening position** buttons control the sound.
+
+Held keys light up on the instrument and in the reflection above the keyboard. With the lid open or halfway up, the visible sections of the corresponding strings light up too. The rim, lid and braces hide some strings. The closed lid hides all of them.
+
 ### Listening position
 
 Use the three buttons under **Lid position**. Switch while holding a chord to hear the same strings from each position.
@@ -133,14 +139,14 @@ OPENPS_TEST_MIDI="/path/to/performance.mid" cargo test --release --offline --bin
 
 ### Piano artwork
 
-The [grand piano renderer](examples/portrait.rs) builds the case, strings, plate, keys, dampers, pedals and lid in three dimensions. It ray traces a fixed view for each lid position offline. The app loads each view on first use and projects live key and wire highlights from the paired `.marks` file. The visibility test clips wires behind the case, lid, struts and braces. The audio thread never touches these assets.
+The [concert grand model](art/cfx/README.md) is built in SolidCraft and lit offline in Blender. The app ships with two camera angles and three lid positions per angle. The [drawing code](src/mac/grand.rs) loads each PNG and its matching highlight coordinates on first use. The audio thread never reads these files.
 
-The repository includes the finished views. To regenerate the open view on macOS, run the commands below. Use `half` with angle setting `0.5` or `shut` with `0` for the others. The last two numbers set the image width and samples along each pixel axis. Keep each PNG and its projection data together when updating the app.
+A normal build uses the checked-in assets. To regenerate them on macOS with SolidCraft and Blender installed, run the following from the project root. The last command replaces the six PNG and `.marks` pairs under `macos/grand` and tests them.
 
 ```sh
-cargo run --release --offline --example portrait -- target/open.tga 1 1920 7
-sips -s format png target/open.tga --out macos/grand/open.png
-cp target/open.marks macos/grand/open.marks
+sh art/cfx/build.sh
+python3 art/cfx/verify.py
+sh art/cfx/app.sh
 ```
 
 ## Architecture and safety

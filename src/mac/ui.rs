@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use super::canvas::{Align::*, Canvas, Font::*, mix};
+use super::grand::Angle;
 use super::recording::{Recorder, Status};
 use super::window::{self, Event};
 use crate::input;
@@ -15,6 +16,7 @@ const DIM: u32 = 0xa6a9a9;
 const EDGE: u32 = 0x383b3c;
 const RED: u32 = 0xf08075;
 const RECORD_KEY: u16 = 15; // kVK_ANSI_R
+const ANGLES: [(Angle, &str); 2] = [(Angle::Side, "Side"), (Angle::Front, "Front")];
 const POSITIONS: [(Position, &str); 3] = [
     (Position::Player, "Player"),
     (Position::Strings, "Strings"),
@@ -74,11 +76,14 @@ impl Layout {
     fn dial(self, i: usize) -> (f64, f64) {
         (self.w - 209., self.cy() - 101. + i as f64 * 101.)
     }
+    fn angle(self) -> f64 {
+        self.cy() - 28.
+    }
     fn lid(self) -> f64 {
-        self.cy() + 23.
+        self.cy() + 45.
     }
     fn pickup(self) -> f64 {
-        self.cy() + 120.
+        self.cy() + 135.
     }
     fn pedal(self, i: usize) -> (f64, f64) {
         let x = self.w * 0.5 - 67.;
@@ -140,6 +145,7 @@ pub struct Ui {
     pub devices: Option<usize>,
     pub settings: Settings,
     layout: Layout,
+    angle: Angle,
     base: u8,
     velocity: u8,
     curve: i8,
@@ -167,6 +173,7 @@ impl Ui {
             devices: Some(0),
             settings: super::play_settings(),
             layout: Layout::new(1140., 745.),
+            angle: Angle::Side,
             base: 60,
             velocity: VELOCITY,
             curve: 0,
@@ -414,6 +421,10 @@ impl Ui {
             }
             return;
         }
+        if (l.angle()..l.angle() + 34.).contains(&y) && (50.0..269.0).contains(&x) {
+            self.angle = ANGLES[((x - 50.) / 112.5) as usize].0;
+            return;
+        }
         if (l.lid()..l.lid() + 54.).contains(&y) && (50.0..275.0).contains(&x) {
             self.settings.lid = ((x - 50.) / 75.).floor() as f32 * 0.5;
             super::set(self.settings);
@@ -469,6 +480,21 @@ impl Ui {
         let l = self.layout;
         let (w, h) = (l.w, l.h);
         c.rect(0., 0., w, h, BG);
+        // The front camera has extra space above and below the keyboard.
+        // Draw behind the toolbars so taller windows reveal more of the case.
+        let available = l.rail() - 27. - 65.;
+        let (scale, offset) = match self.angle {
+            Angle::Side => ((w - 580.) / 460., 0.),
+            Angle::Front => ((w - 560.) / 580., 12.),
+        };
+        let scale = scale.min(available / 380.);
+        self.angle.draw(
+            c,
+            (w / 2. + 4., 65. + available / 2. + offset * scale),
+            scale,
+            self.settings.lid,
+            &self.held,
+        );
         c.rect(0., 0., w, 65., BAR);
         c.rect(0., 64., w, 1., EDGE);
         for (i, b) in [19., 25., 22., 17., 12., 8.].into_iter().enumerate() {
@@ -521,17 +547,27 @@ impl Ui {
         c.circle(w - 40., 33., 9.5, BAR);
         c.text("?", (w - 40., 38.), 14., Bold, Center, WHITE);
         let cy = l.cy();
-        super::grand::draw(
-            c,
-            (w / 2. + 4., cy - 6.),
-            ((w - 580.) / 460.).min((h - 368.) / 380.),
-            self.settings.lid,
-            &self.held,
+        c.text("Y A M A H A", (51., cy - 151.), 13., Bold, Left, GOLD);
+        c.text("CFX", (47., cy - 93.), 68., Normal, Left, WHITE);
+        c.text("Concert Grand", (50., cy - 68.), 20., Normal, Left, WHITE);
+        c.text(
+            "Camera angle",
+            (51., l.angle() - 10.),
+            14.,
+            Normal,
+            Left,
+            DIM,
         );
-        c.text("Y A M A H A", (51., cy - 140.), 13., Bold, Left, GOLD);
-        c.text("CFX", (46., cy - 66.), 82., Normal, Left, WHITE);
-        c.text("Concert Grand", (49., cy - 30.), 24., Normal, Left, WHITE);
-        c.text("Lid position", (51., l.lid() - 13.), 14., Normal, Left, DIM);
+        for (i, (angle, label)) in ANGLES.into_iter().enumerate() {
+            option_button(
+                c,
+                (50. + 112.5 * i as f64, l.angle()),
+                106.5,
+                label,
+                self.angle == angle,
+            );
+        }
+        c.text("Lid position", (51., l.lid() - 10.), 14., Normal, Left, DIM);
         for (i, label) in ["Closed", "Half", "Open"].iter().enumerate() {
             let x = 50. + i as f64 * 75.;
             let y = l.lid();
@@ -562,26 +598,14 @@ impl Ui {
             c.text(label, (x + 34.5, y + 43.), 13., Normal, Center, ink);
         }
         let y = l.pickup();
-        c.text("Listening position", (51., y - 13.), 14., Normal, Left, DIM);
+        c.text("Listening position", (51., y - 10.), 14., Normal, Left, DIM);
         for (i, (position, label)) in POSITIONS.into_iter().enumerate() {
-            let x = 50. + i as f64 * 75.;
-            let active = self.settings.position == position;
-            c.round(x, y, 69., 34., 6., if active { 0x9a805b } else { EDGE });
-            c.round(
-                x + 1.,
-                y + 1.,
-                67.,
-                32.,
-                5.,
-                if active { 0x332f28 } else { 0x212425 },
-            );
-            c.text(
+            option_button(
+                c,
+                (50. + 75. * i as f64, y),
+                69.,
                 label,
-                (x + 34.5, y + 22.),
-                13.,
-                Normal,
-                Center,
-                if active { GOLD } else { DIM },
+                self.settings.position == position,
             );
         }
         for (i, title) in ["Hammer felt", "Room", "Key velocity"].iter().enumerate() {
@@ -1092,6 +1116,26 @@ impl Ui {
     }
 }
 
+fn option_button(c: &Canvas, (x, y): (f64, f64), width: f64, label: &str, active: bool) {
+    c.round(x, y, width, 34., 6., if active { 0x9a805b } else { EDGE });
+    c.round(
+        x + 1.,
+        y + 1.,
+        width - 2.,
+        32.,
+        5.,
+        if active { 0x332f28 } else { 0x212425 },
+    );
+    c.text(
+        label,
+        (x + width / 2., y + 22.),
+        13.,
+        Normal,
+        Center,
+        if active { GOLD } else { DIM },
+    );
+}
+
 fn dial(c: &Canvas, x: f64, y: f64, val: f64) {
     let point = |s: f64, r: f64| {
         let a = PI * (0.75 + 1.5 * s);
@@ -1152,6 +1196,14 @@ mod tests {
         assert!(ui.player.playing);
         assert_eq!(ui.player.end(), 24000);
         advance(&mut ui);
+        assert!(ui.held[(60 - LOW) as usize] && ui.pedals[2] == 127);
+        // Switching the visual camera during a sustained file note keeps
+        // the transport moving, without dropping the key or sustain pedal.
+        let frame = ui.player.frame;
+        ui.handle(Event::Down(216., ui.layout.angle() + 17.));
+        advance(&mut ui);
+        assert_eq!(ui.angle, Angle::Front);
+        assert!(ui.player.frame > frame && ui.player.playing);
         assert!(ui.held[(60 - LOW) as usize] && ui.pedals[2] == 127);
         std::fs::write(&path, b"bad").unwrap();
         drop_file(&mut ui);
@@ -1218,6 +1270,32 @@ mod tests {
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn camera_changes_preserve_playback_and_audio_controls() {
+        let _host = input::TEST_HOST.lock().unwrap();
+        for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
+            let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
+            let l = Layout::new(width, height);
+            ui.layout = l;
+            assert_eq!(ui.angle, Angle::Side);
+            assert!(l.angle() + 34. < l.lid() && l.lid() + 54. < l.pickup());
+            assert!(l.pickup() + 34. < l.rail() - 27.);
+            ui.held[39] = true;
+            for i in 0..3 {
+                let x = (84.5 + 75. * i as f64) * l.scale;
+                ui.handle(Event::Down(x, (l.lid() + 17.) * l.scale));
+                ui.handle(Event::Down(x, (l.pickup() + 17.) * l.scale));
+                let controls = super::super::pack(ui.settings);
+                for (x, angle) in [(215., Angle::Front), (103., Angle::Side)] {
+                    ui.handle(Event::Down(x * l.scale, (l.angle() + 17.) * l.scale));
+                    assert_eq!(ui.angle, angle);
+                    assert_eq!(super::super::pack(ui.settings), controls);
+                    assert!(ui.held[39] && ui.drag == Drag::None);
+                }
+            }
+        }
+    }
+
     #[test]
     fn position_buttons_keep_the_lid_setting_at_every_size() {
         let _host = input::TEST_HOST.lock().unwrap();

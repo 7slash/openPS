@@ -1,7 +1,13 @@
 """Poses and the native player's note and string overlays."""
-appviews=('open','half','shut')
-apps=camera('Instrument',56,13.2,9.2,(-.112,1.12,.727),3.88)
-for k in appviews:cams[k]=apps
+appviews=('open','half','shut','front-open','front-half','front-shut')
+side=camera('Instrument',44,19.8,8.75,(-.116,1.085,.66),4.14)
+front=camera('At the keys',0,36,3.25,(0,.472,.842),2.075)
+# Use additional vertical headroom in tall windows. The host draws the
+# instrument behind the top and bottom bars with a fixed horizontal scale.
+front.data.sensor_fit='HORIZONTAL'
+if any(n in appviews for n in names):
+    exec((src/'instrument.py').read_text())
+for k in appviews:cams[k]=front if k.startswith('front-') else side
 cams.update({
     'concert':camera('Recital',47,10.5,8.7,(-.132,1.07,.801),3.76),
     'nocturne':camera('Nocturne',61,12.5,9.02,(-.11,1.163,.78),3.78),
@@ -30,21 +36,22 @@ pivot=V((-.8,0,1.006))
 def around(p,m):
     return Matrix.Translation(p)@m@Matrix.Translation(-V(p))
 def pose(n):
-    closed=n in ('shut','cover')
+    lid=n.removeprefix('front-')
+    closed=lid in ('shut','cover')
     bare=n in ('harp','strings','bridge','mechanism','throat','hitch')
-    a=0 if closed else 15 if n=='half' else 32
+    a=0 if closed else 15 if lid=='half' else 32
     hinge=around(pivot,Matrix.Rotation(radians(32-a),4,'Y'))
     fold=around((0,.610,1.0315),Matrix.Rotation(pi,4,'X'))
     for g in ['Lid','Lid trim','Music_desk','Stay']:
         c=collections[g]
-        c.hide_render=bare or (n=='auditorium' and g=='Music_desk') or (closed and g in ('Music_desk','Stay'))
+        c.hide_render=bare or ((n=='auditorium' or n in appviews) and g=='Music_desk') or (closed and g in ('Music_desk','Stay'))
         c.hide_viewport=c.hide_render
         for o in c.objects:
             o.matrix_world=orig[o]
             if g in ('Lid','Lid trim'):
                 o.matrix_world=hinge@orig[o]
                 if closed and o.name=='Front_leaf':o.matrix_world=fold@o.matrix_world
-            if g=='Stay' and n=='half' and o.name not in ('Stick_socket','Prop_corbel'):
+            if g=='Stay' and lid=='half' and o.name not in ('Stick_socket','Prop_corbel'):
                 bottom=V((.680,.771,.948));before=V((.28,.820,1.679))-bottom
                 after=lidpt(1272,820,-6,15)*.001-bottom
                 rot=before.rotation_difference(after).to_matrix().to_4x4()
@@ -58,7 +65,7 @@ def pose(n):
         S.camera.data.type='ORTHO';S.camera.data.ortho_scale=2900*.001
         S.camera.location.y=1.375
     S.render.resolution_x=pixels
-    S.render.resolution_y=round(pixels*(1.68 if n=='harp' else 1.355 if n=='auditorium' else .5725 if n=='catalog' else 395/650 if n in appviews else .667))
+    S.render.resolution_y=round(pixels*(1.68 if n=='harp' else 1.355 if n=='auditorium' else .5725 if n=='catalog' else 1.3 if S.camera==front else 395/650 if n in appviews else .667))
     S.render.film_transparent=n in appviews
     floor.hide_render=n in appviews or n=='underframe'
     if n=='underframe':
@@ -76,27 +83,71 @@ def marks(n):
         origin=p*.001
         delta=S.camera.location-origin
         return not S.ray_cast(graph,origin,delta.normalized(),distance=delta.length)[0]
+    # Keep a highlight on the part of the string that is actually visible.
+    # If the middle of a unison is hidden, try its outside wires, then the
+    # short run over the tuning pins. No light should pass through a brace.
+    def spans(start,end):
+        a,b=V(start),V(end)
+        steps=max(32,round((b-a).length/3))
+        first=None
+        for j in range(steps+1):
+            p=a.lerp(b,j/steps)
+            if visible(p):
+                if first is None:first=p
+                last=p
+            if first is not None and (p!=last or j==steps):
+                if (last-first).length>5:yield first,last
+                first=None
+    def course(i,start,end):
+        lift=V((0,0,2.0))
+        segments=list(spans(V(start)+lift,V(end)+lift))
+        if not segments:
+            for (_,a,b,_,k),pin in zip(scale['wires'],scale['pins']):
+                if k!=i:continue
+                segments=list(spans(V(a)+lift,V(b)+lift))
+                if not segments:
+                    segments=list(spans(V((*pin[:2],868)),V(a)+lift))
+                if segments:break
+        return segments
+
+    def key_surface(i,m,x):
+        # A raised sharp occludes a little of the white key on its far side.
+        # Project its upper edge onto the plane of the naturals. For the
+        # shallower side camera only the exposed front lip is clear.
+        if m%12 in (1,3,6,8,10):
+            return [(x+dx,y,752.25) for dx,y in [(-4.44,83),(4.44,83),(4.44,172),(-4.44,172)]]
+        left,right=x-10.98,x+10.98
+        outline=[(left,25.25),(right,25.25)]
+        if S.camera==front:
+            eye=front.location*1000
+            slope=12/(eye.z-752)
+            shoulder=min(75.6,82.5+(82.5-eye.y)*slope)
+            shift=(x-eye.x)*slope
+            lo,hi=left,right
+            if m>21 and m%12 in (2,4,7,9,11):
+                lo=layout['keys'][i-1][1]+max(6.6,5.25+shift)
+            if m<108 and m%12 in (0,2,5,7,9):
+                hi=layout['keys'][i+1][1]-max(6.6,5.25-shift)
+            assert left<=lo<hi<=right
+            outline.extend([(right,shoulder),(hi,shoulder),(hi,171),(lo,171),
+                            (lo,shoulder),(left,shoulder)])
+        else:
+            outline.extend([(right,75.6),(left,75.6)])
+        return [(px,py,740.3) for px,py in outline]
+
     count=0
-    for (m,x),(start,end,voices) in zip(layout['keys'],runs):
-        sharp=m%12 in (1,3,6,8,10)
-        w,y,b,z=(4.44,83,172,752.25) if sharp else (10.98,25.25,75.6,740.3)
-        for pt in [(x-w,y,z),(x+w,y,z),(x+w,b,z),(x-w,b,z)]:point2(pt)
-        segments=[]
-        if n!='shut':
-            a=V(start)+V((0,0,2.5));b=V(end)+V((0,0,2.5))
-            steps=max(48,round((b-a).length/4))
-            first=None
-            for j in range(steps+1):
-                p=a.lerp(b,j/steps)
-                if visible(p):
-                    if first is None:first=p
-                    last=p
-                if first is not None and (p!=last or j==steps):
-                    if (last-first).length>5:segments.append((first,last))
-                    first=None
+    assert len(layout['keys'])==len(runs)==88
+    for i,((m,x),(start,end,_)) in enumerate(zip(layout['keys'],runs)):
+        # Each record stores a key outline and its darker reflection in the
+        # polished face at y=177, followed by visible string endpoints.
+        key=key_surface(i,m,x)
+        data.append(len(key))
+        for pt in key:point2(pt)
+        for px,py,pz in key:point2((px,354-py,pz))
+        segments=[] if n.endswith('shut') else course(i,start,end)
         count+=len(segments)
         data.append(len(segments))
         for c,d in segments:point2(c);point2(d)
     print('Wire spans',n,count,flush=True)
-    assert (count>0)==(n!='shut')
+    assert (count>0)==(not n.endswith('shut'))
     (dest/(os.environ.get('TAG','')+n+'.marks')).write_bytes(data)

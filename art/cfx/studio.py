@@ -58,6 +58,8 @@ def shader(name,rgb,rough=.27,metal=0,coat=0,coatrough=.065):
         bs.inputs[k].default_value=v
     return mat
 shader("ink",(.00135,.0015,.00197),.047,.01,.32,.022)
+# Polished fallboard shows a dark, distinct mirror of the keyboard.
+shader("fallboard",(.0012,.00134,.00155),.042,0,.46,.027)
 shader("satin",(.0043,.0046,.0052),.34,.025,.02,.18)
 shader("shadow",(.0025,.0022,.003),.68)
 shader("ebony",(.0035,.00325,.00310),.285,.01,.13,.245)
@@ -118,6 +120,7 @@ def cad():
         if name.startswith(('Damper_', 'Bass_bridge', 'Treble_bridge')):return
         a=P[name]
         mat='ebony pore' if name.startswith('Sharp_') else a['mat']
+        if name=='Fallboard':mat='fallboard'
         # The removable prop and its mounting shoe come off together in plan.
         group='Stay' if name in ('Stick_socket','Prop_corbel') else a['group']
         part=mesh(name,verts,faces,mat,group,a['bevel'],True,True)

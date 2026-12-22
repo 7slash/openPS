@@ -2,7 +2,7 @@
 
 Open [Concert-Grand.sc](Concert-Grand.sc) in SolidCraft for the editable assembly. All dimensions are in millimetres and the player sits at negative Y. The case has a full-length curved rim, split lid, 88 keys, solid crowned music desk, plate, strings, pins, damper heads, pedal lyre and double casters. The case and plate are unbranded.
 
-For the finished surfaces, use the Blender scene. It reads the exported solids, rounds the casting sections, reconstructs string and tuning hardware from the same coordinates, and adds procedural wood, lacquer, metal and key surfaces. The saved scene opens on the studio camera. The two USDZ files carry simpler materials for portable inspection. The plate study removes the lid, prop assembly and music desk. No application assets are changed.
+For the finished surfaces, use the Blender scene. It reads the exported solids, rounds the casting sections, reconstructs string and tuning hardware from the same coordinates, and adds procedural wood, lacquer, metal and key surfaces. The saved scene opens on the studio camera. The two USDZ files carry simpler materials for portable inspection. The plate study removes the lid, prop assembly and music desk. The review commands below leave the application assets alone.
 
 ## Rebuild the review
 
@@ -28,3 +28,10 @@ python3 art/cfx/package.py
 Open Gallery.html locally. Arrow keys cycle between views and a click expands a render. Keep the PNGs beside the HTML when moving the folder. The review archive includes all views and the four model files.
 
 The overhead and casting studies remove the lid and desk. The elevated front view removes just the music desk. The closed view folds the front leaf forward and stows the prop and desk. The underside camera removes the floor and adds a work light, so render it last in a batch. See [checks and limitations](CHECKS.md) and the [reference log](../../docs/research.md).
+
+
+## Application portraits
+
+After building stage 8, run `sh art/cfx/app.sh` to refresh the checked-in assets for openPS. The instrument views hide the desk to expose the wire courses. The straight-on portrait has extra height. The toolbars frame the keyboard at the default window size and more of the instrument is visible in taller windows. The fallboard has a glossy black finish separate from the satin music desk.
+
+[views.py](views.py) projects the lit surfaces using the same pose and camera as each PNG. Each binary `.marks` file holds 88 consecutive records from A0 to C8. A record starts with a one-byte vertex count, then the key outline and its reflection, both with that many points. A one-byte segment count precedes the endpoint pairs of the visible wire segments. Each point is a pair of unsigned little-endian 16-bit fractions with the origin at top left. The front camera projects the narrower parts of the naturals between the raised sharps. The side camera highlights their exposed ends. A closed lid has zero visible wire segments.

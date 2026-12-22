@@ -2,6 +2,14 @@
 
 Use this log to connect a listening observation to its sources, baseline revision, experiment, decision and remaining uncertainty. Keep recordings outside the build. Evidence about the response of one piano does not establish a target level for another.
 
+## 2026-12-22 · Fallboard reflections and live camera angles
+
+The player's additional photograph shows a clear, darker image of the keys on the vertical panel above the red felt. The previous model shared the desk's satin shader with that panel. The [studio](../art/cfx/studio.py) now gives the fallboard a separate polished black surface with roughness 0.042 and coat roughness 0.027. These are visual choices from the photograph. The picture itself is not part of the assets.
+
+The [camera and projection script](../art/cfx/views.py) mirrors the lit key geometry about the 177 mm fallboard plane. Visibility checks use Blender's local Scene.ray_cast API against evaluated geometry. A hidden string stays dark behind the frame or rim. The front view leaves 87 of 88 courses at least partly visible with the lid open, and 86 halfway up. The side view exposes 74 in either position. All 88 key outlines and reflections remain active with the lid closed.
+
+Offscreen AppKit checks exercised held MIDI chords in all six views and the front view at several window sizes. A transport test switches angles during MIDI file playback with a note and sustain held. The visual camera is separate from the pickup setting and does not change the synthesis engine.
+
 ## 2026-12-22 · Casting, keyboard and pedal revision
 
 The three supplied photographs show an overhead plan, the elevated view across the keyboard and a low treble-side portrait. Starting from `726bf7c`, the first model had an overly broad keybed front and separate-looking stiffeners. Yamaha's [CFX specifications](https://uk.yamaha.com/en/musical-instruments/pianos/products/grand-pianos/cfx-02/specs.html) and [2022 design notes](https://www.yamaha.com/en/news_release/2022/22030201/) informed the envelope, white key finish and ebony grain. The unperforated music desk and omission of all emblems follow the player's preferences. No third-party models, images or textures are bundled.
