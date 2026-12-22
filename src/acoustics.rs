@@ -146,12 +146,18 @@ impl RibMode {
     }
 }
 
+// Broad bending bands shared by the bridge response and radiation.
+const CROWN_HZ: f32 = 286.;
+const BODY_HZ: f32 = 655.;
+const MID_HZ: f32 = 1770.;
+const HIGH_HZ: f32 = 4550.;
+
 // Above the plate's transition region bending concentrates between
 // adjacent ribs. Closer spacing raises the cutoff as inverse spacing
 // squared. Two broad bands account for unresolved and leaking modes.
 struct Bay {
     mobility: [f32; 2],
-    projection: [f32; 3],
+    projection: [f32; 5],
     bending: [Band<1>; 2],
     modes: [RibMode; 10],
     strip: surface::Strip,
@@ -167,13 +173,20 @@ impl Bay {
         // strings screen the bass bridge. The short treble end of the
         // long bridge is confined by the rim.
         let across = [0.35, 0.35, 0.58, 0.67, 0.67, 0.67, 0.49, 0.25][i];
+        // The central bays yield most freely. Less of the wide,
+        // low-frequency motion is exposed as the bridge nears the rim.
+        let (yielding, area) = match i {
+            4 => (0.70, 1.),
+            5 => (1., 0.25),
+            _ => (0., 0.),
+        };
         // The exposed middle of the long bridge also launches a
         // broad patch along the ribs. Integrate a Gaussian distribution
         // of path lengths at each mode's frequency. Long waves add
         // over the larger area. At short wavelengths only the compact
         // source under the bridge remains coherent.
         let along = |hz: f32| {
-            if matches!(i, 4 | 5) {
+            if yielding > 0. {
                 let phase = TAU * hz * (0.38 * span) / 343.;
                 0.24 + 1.26 * (-0.5 * phase * phase).exp()
             } else {
@@ -181,19 +194,25 @@ impl Bay {
             }
         };
         let angle = [0.30_f32, 0.46, 0.53, 0.66, 0.86, 1.02, 1.17, 1.30][i];
-        // The long bridge can move more readily in the two open bays.
-        // Load the two low bending bands here, where all the wires
-        // share the same displacement. Residues in m/s per newton.
-        let yielding = [0., 0., 0., 0., 0.70, 1., 0., 0.][i];
         Self {
+            // Load the low bending bands where all the wires share
+            // the same displacement. Residues in m/s per newton.
             mobility: [
                 0.000_026 + 0.000_60 * yielding,
                 0.000_048 + 0.000_40 * yielding,
             ],
             bending: [Band::new(f, 3.7), Band::new(f * 3.64, 2.3)],
-            // The broad body and the short-wave overtones spread over
-            // the patch. Keep the transverse transition bands local.
-            projection: [655., 4550., f * 3.64].map(along),
+            // A wider moving area projects both low bands. Including
+            // the body with the crown keeps a distinct pitch above the
+            // low thump on quiet strikes. Average the same share of the
+            // transition band and keep the first transverse wave local.
+            projection: [
+                0.42 * area * along(CROWN_HZ),
+                (1. + 0.20 * area) * along(BODY_HZ),
+                1. + area * (along(MID_HZ) - 1.),
+                along(HIGH_HZ),
+                along(f * 3.64),
+            ],
             modes: std::array::from_fn(|j| RibMode::new(BRIDGE[i], f, j + 1, along)),
             strip: surface::Strip::new(span * across),
             // The crossing bass strings and plate screen the far patches.
@@ -318,11 +337,11 @@ impl Board {
             keybed: keybed::Keybed::new(),
             bays: std::array::from_fn(Bay::new),
             local: [
-                Band::new(286., 1.24),
+                Band::new(CROWN_HZ, 1.24),
                 Band::new(128., 1.075),
-                Band::new(655., 1.05),
-                Band::new(1770., 0.98),
-                Band::new(4550., 0.96),
+                Band::new(BODY_HZ, 1.05),
+                Band::new(MID_HZ, 0.98),
+                Band::new(HIGH_HZ, 0.96),
             ],
             shear: [
                 Band::new(264., 1.4),
@@ -465,10 +484,11 @@ impl Board {
                 + 0.93 * mid
                 + 1.07 * high
                 + open * (0.51 * mid + 0.79 * high - 0.27 * body);
-            let [area, short, overtone] = bay.projection;
-            let (body, high) = (area * body, short * high);
+            let [wide, area, transition, short, overtone] = bay.projection;
+            let (body, mid, high) = (area * body, transition * mid, short * high);
             let rib = rib(overtone * second);
-            let diffuse = 1.50 * low
+            let diffuse = wide * crown
+                + 1.50 * low
                 + 0.78 * body
                 + 1.02 * mid
                 + 0.85 * high

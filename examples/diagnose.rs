@@ -489,7 +489,71 @@ fn bench() {
     }
 }
 
+// Reproduce the isolated-key listening check without another instrument
+// or an audio device. Ratios avoid rewarding a quieter master volume.
+fn single_keys() {
+    let mut piano = Piano::new();
+    let ms = RATE / 1000;
+    let mut signal = vec![[0.; 2]; 1025 * ms];
+    let mut bins = vec![(0., 0.); N];
+    let settings = Settings {
+        position: Position::Player,
+        room: 0.,
+        lid: 1.,
+        felt: 1.,
+        ..Settings::default()
+    };
+    let summarize = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        (values[values.len() / 2], values[values.len() - 1])
+    };
+    println!("Dry Player, hardest felt, MIDI 64–80, 3–7 kHz relative to pitch at 5–41 ms");
+    for lid in [1., 0.] {
+        piano.silence();
+        piano.configure(Settings { lid, ..settings });
+        for velocity in [48, 74, 114] {
+            let mut ratios = Vec::new();
+            for key in 64..=80 {
+                piano.silence();
+                piano.note_on(key, velocity);
+                piano.render(&mut signal[..41 * ms]);
+                let pitch = 440. * ((f64::from(key) - 69.) / 12.).exp2();
+                let (mut upper, mut root) = (0., 0.);
+                measure(&signal[5 * ms..41 * ms], &mut bins, |hz, power| {
+                    if (3000.0..7000.0).contains(&hz) {
+                        upper += power;
+                    }
+                    if (hz - pitch).abs() < 125. {
+                        root += power;
+                    }
+                });
+                ratios.push(db(upper / root));
+            }
+            let (typical, highest) = summarize(ratios);
+            println!(
+                "  Lid {lid}   velocity {velocity:3}   median {typical:5.1} dB   highest {highest:5.1} dB"
+            );
+        }
+    }
+    piano.silence();
+    piano.configure(settings);
+    let mut drops = [Vec::new(), Vec::new()];
+    for key in 60..=84 {
+        piano.silence();
+        piano.note_on(key, 74);
+        piano.render(&mut signal);
+        let hit = energy(&signal[5 * ms..65 * ms]);
+        for (result, start) in drops.iter_mut().zip([365, 965]) {
+            result.push(db(energy(&signal[start * ms..(start + 60) * ms]) / hit));
+        }
+    }
+    let [early, late] = drops.map(|group| summarize(group).0);
+    println!("  Open lid, MIDI 60–84, velocity 74, median change from 5–65 ms");
+    println!("  365–425 ms {early:5.1} dB   965–1025 ms {late:5.1} dB");
+}
+
 fn main() {
+    single_keys();
     bench();
     attacks();
     action_balance();
