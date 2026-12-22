@@ -430,7 +430,67 @@ fn sweep(position: Position) {
     }
 }
 
+// Compare the level of a whole voicing as it moves through the bass
+// breaks. The three attacks share the moving soundboard and air cavity.
+fn bench() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        felt: 1.,
+        room: 0.38,
+        ..Settings::default()
+    });
+    let ms = RATE / 1000;
+    let mut hit = vec![[0.; 2]; 246 * ms];
+    println!("Player, open lid, Room 38%, hardest felt, chords on MIDI roots 22–48 at 77");
+    for (name, shape) in [
+        ("major", [0, 4, 7]),
+        ("minor", [0, 3, 7]),
+        ("open fifth", [0, 7, 12]),
+    ] {
+        let mut spread = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
+        for root in 22..=48 {
+            piano.silence();
+            for interval in shape {
+                piano.note_on(root + interval, 77);
+            }
+            piano.render(&mut hit);
+            for ([lo, hi], part) in spread
+                .iter_mut()
+                .zip([&hit[6 * ms..75 * ms], &hit[106 * ms..]])
+            {
+                let level = db(energy(part));
+                *lo = lo.min(level);
+                *hi = hi.max(level);
+            }
+        }
+        let [attack, body] = spread.map(|[lo, hi]| hi - lo);
+        println!("  {name:10} range at 6–75 ms {attack:.2} dB, at 106–246 ms {body:.2} dB");
+    }
+
+    // Elapsed time from key-down to a sustained 20 dB fall. Short
+    // troughs between unison beats should not count as the end of a note.
+    println!("Player, held notes at 72, time to 20 dB below the early peak");
+    let mut note = vec![[0.; 2]; RATE * 3];
+    for key in [84, 88, 91, 96, 100, 103, 108] {
+        piano.silence();
+        piano.note_on(key, 72);
+        piano.render(&mut note);
+        let levels: Vec<_> = note.windows(40 * ms).step_by(10 * ms).map(energy).collect();
+        let threshold = levels[..15].iter().copied().fold(0_f64, f64::max) * 0.01;
+        let fall = levels
+            .windows(6)
+            .position(|group| group.iter().all(|&e| e < threshold));
+        if let Some(i) = fall {
+            println!("  MIDI {key:3}   {:.2} s", i as f64 / 100.);
+        } else {
+            println!("  MIDI {key:3}   no crossing in 3 s");
+        }
+    }
+}
+
 fn main() {
+    bench();
     attacks();
     action_balance();
     touch();

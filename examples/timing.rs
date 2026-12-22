@@ -9,12 +9,9 @@ const BLOCKS: usize = RATE / BLOCK;
 const KEYS: usize = (HIGH - LOW + 1) as usize;
 const BUDGET_MS: f64 = BLOCK as f64 * 1000. / RATE as f64;
 
-fn chord(count: usize) {
+fn chord(count: usize, settings: Settings) {
     let mut piano = Piano::new();
-    piano.configure(Settings {
-        position: Position::Strings,
-        ..Settings::default()
-    });
+    piano.configure(settings);
     let mut signal = [[0.; 2]; BLOCK];
     let mut times = [0.; BLOCKS];
     piano.pedal(64, 127);
@@ -55,9 +52,25 @@ fn chord(count: usize) {
 
 fn main() {
     println!(
-        "Strings, Room off, sustain down, velocity 90. {BLOCK} frames at {RATE} Hz allow {BUDGET_MS:.3} ms per block."
+        "Sustain down, velocity 90. {BLOCK} frames at {RATE} Hz allow {BUDGET_MS:.3} ms per block."
     );
-    for count in [8, 20, 40, KEYS] {
-        chord(count);
+    let close = Settings {
+        position: Position::Strings,
+        ..Settings::default()
+    };
+    let bench = Settings {
+        position: Position::Player,
+        room: 0.38,
+        felt: 1.,
+        ..Settings::default()
+    };
+    for (description, settings) in [
+        ("Strings, Room off, balanced felt", close),
+        ("Player, Room 38%, hardest felt", bench),
+    ] {
+        println!("{description}");
+        for count in [8, 20, 40, KEYS] {
+            chord(count, settings);
+        }
     }
 }

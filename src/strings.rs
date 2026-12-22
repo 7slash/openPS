@@ -231,8 +231,12 @@ impl Scale {
                     (78, 0.106),
                     (84, 0.089),
                     (90, 0.093),
-                    (96, 0.084),
-                    (108, 0.054),
+                    // Preserve the quiet transition into the undamped
+                    // section. On the shortest wires a strike nearer
+                    // the capo brings out the second partial around C7.
+                    (92, 0.090),
+                    (96, 0.078),
+                    (108, 0.059),
                 ],
             ),
         };
