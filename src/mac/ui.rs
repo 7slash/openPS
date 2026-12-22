@@ -151,7 +151,7 @@ impl Ui {
         Self {
             recorder,
             devices: Some(0),
-            settings: crate::standalone_settings(),
+            settings: super::play_settings(),
             layout: Layout::new(1140., 690.),
             base: 60,
             velocity: VELOCITY,

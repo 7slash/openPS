@@ -14,6 +14,14 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 static CONTROLS: AtomicU64 = AtomicU64::new(0);
 static PEAK: AtomicU32 = AtomicU32::new(0);
 
+fn play_settings() -> Settings {
+    Settings {
+        position: Position::Player,
+        felt: 1.,
+        ..Settings::default()
+    }
+}
+
 // A single snapshot per audio buffer. Each normalized value fits in
 // 14 bits (0..=10_000), leaving space for the pickup selector.
 fn pack(s: Settings) -> u64 {
@@ -150,7 +158,7 @@ mod tests {
             }
         };
         perform(
-            crate::standalone_settings(),
+            play_settings(),
             &[
                 (0x90, 60, 82, 4931),
                 (0xb0, 64, 122, 1200),
@@ -175,7 +183,11 @@ mod tests {
             ],
         );
         perform(
-            Settings { lid: 1., ..bench },
+            Settings {
+                position: Position::Strings,
+                lid: 1.,
+                ..bench
+            },
             &[
                 (0x80, 79, 64, 5017),
                 (0x90, 66, 63, 2007),
@@ -206,7 +218,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let count = calls.clone();
         let mut piano = Piano::new();
-        set(crate::standalone_settings());
+        set(play_settings());
         let dir = recording::test_folder("native");
         let (mut recorder, mut tap) = recording::Recorder::new(Some(dir.clone()));
         recorder.toggle();

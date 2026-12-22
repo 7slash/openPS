@@ -6,6 +6,14 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
+// Keep the dry, close reference renders independent of the live preset.
+fn close_settings() -> Settings {
+    Settings {
+        position: Position::Strings,
+        ..Settings::default()
+    }
+}
+
 fn wave(path: &Path, frames: usize) -> io::Result<BufWriter<File>> {
     let mut file = BufWriter::new(File::create(path)?);
     crate::wave::header(&mut file, frames, 16)?;
@@ -23,7 +31,7 @@ pub fn demo(path: &Path) -> io::Result<()> {
     const BEAT: usize = RATE * 3 / 8;
     let mut file = wave(path, BEAT * 40)?;
     let mut piano = Piano::new();
-    piano.configure(crate::standalone_settings());
+    piano.configure(close_settings());
     let mut buf = vec![[0.; 2]; BEAT];
     let sequence: [&[(u8, u8)]; 32] = [
         &[(38, 78), (57, 64)],
@@ -181,7 +189,7 @@ fn score() -> Vec<(usize, Event)> {
 }
 
 pub fn study(path: &Path, room: u8, lid: u8) -> io::Result<()> {
-    perform(path, score(), 19, crate::standalone_settings(), room, lid)
+    perform(path, score(), 19, close_settings(), room, lid)
 }
 
 pub fn concert(path: &Path, room: u8, lid: u8) -> io::Result<()> {
@@ -192,7 +200,7 @@ pub fn concert(path: &Path, room: u8, lid: u8) -> io::Result<()> {
         Settings {
             position: Position::Player,
             volume: 0.92,
-            ..crate::standalone_settings()
+            ..Settings::default()
         },
         room,
         lid,

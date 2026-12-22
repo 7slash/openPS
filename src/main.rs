@@ -5,13 +5,6 @@ mod mac;
 mod offline;
 mod wave;
 
-fn standalone_settings() -> openps::Settings {
-    openps::Settings {
-        position: openps::Position::Strings,
-        ..Default::default()
-    }
-}
-
 // A single number has always selected room level. Keep that convention
 // and make lid position the optional second percentage on both scores.
 fn render_levels(
