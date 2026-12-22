@@ -23,6 +23,7 @@ struct Scale {
     fibre_stiffness: f32,
     patch_ratio: f32,
     upper_weight: f32,
+    touch: [f32; 2],
     quadratic: f32,
     cubic: f32,
     quartic: f32,
@@ -57,6 +58,12 @@ impl Scale {
         let singing =
             ((note as f32 - 60.) / 7.).clamp(0., 1.) * ((84. - note as f32) / 8.).clamp(0., 1.);
         let mass_ratio = 1. - 0.19 * middle + 0.115 * singing;
+        // Regulate the speed above the softest blow. Leave the bass
+        // alone, lift the melody slightly and give the short hammers
+        // more room for accents. The two limits blend with key velocity.
+        let melody =
+            ((note as f32 - 48.) / 11.).clamp(0., 1.) * ((77. - note as f32) / 8.).clamp(0., 1.);
+        let high = ((note as f32 - 77.) / 16.).clamp(0., 1.);
         // The rapid surface response is strongest in the plain wire
         // scale. Fade into the much stiffer, shallower treble hammers.
         let fibre =
@@ -149,6 +156,7 @@ impl Scale {
                 _ => 3,
             },
             upper_weight: ((note as f32 - 39.) / 21.).clamp(0., 1.),
+            touch: [0.10 * melody - 0.40 * high, -0.07 * high],
             speed_ratio: mass_ratio.sqrt().recip(),
             // Relaxation stiffness in N/mm. The low-rate limit of this
             // branch is approximately 5.4 N s/m at full contact area.
@@ -1361,6 +1369,8 @@ impl Course {
         let bass = 0.24 + 4.9 * u.powf(1.55) + 0.88 * u.powi(5);
         let treble = 0.24 + 3.6 * u.powf(1.62) + 2.94 * u.powf(5.8);
         let speed = bass + self.scale.upper_weight * (treble - bass);
+        let [quiet, accent] = self.scale.touch;
+        let speed = speed + (speed - 0.24) * (quiet + (accent - quiet) * u.powi(4));
         // At low effort a lighter head reaches the same kinetic energy
         // at a higher speed. At full effort the action limits travel speed.
         let ratio = 1. + (self.scale.speed_ratio - 1.) * (1. - u * u);

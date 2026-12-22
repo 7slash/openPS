@@ -534,6 +534,32 @@ fn hard_restrikes_bring_out_the_third_partial() {
 }
 
 #[test]
+fn top_octave_reserves_its_full_voice_for_accents_at_the_bench() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        lid: 1.,
+        room: 0.,
+        felt: 1.,
+        volume: 0.76,
+    });
+    let mut range = Vec::new();
+    for note in 96..=HIGH {
+        let [medium, hard] = [70, 127].map(|velocity| {
+            piano.silence();
+            piano.note_on(note, velocity);
+            let signal = play(&mut piano, RATE / 8);
+            power(&signal[RATE / 100..])
+        });
+        range.push(10. * (hard / medium).log10());
+    }
+    // Check the usable span, independent of a change in master volume.
+    // Keep ordinary blows playable as well as leaving room at the top.
+    range.sort_by(f32::total_cmp);
+    assert!((15.0..19.0).contains(&range[range.len() / 2]), "{range:?}");
+}
+
+#[test]
 fn undamped_treble_settles_after_a_hard_strike_at_the_bench() {
     let mut piano = Piano::new();
     piano.configure(Settings {
