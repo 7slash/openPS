@@ -30,3 +30,39 @@ cargo run --release --offline --example diagnose -- --releases
 The first command produces 792 rows. Each row starts with a silent instrument, no pedals, Player, lid open, Room 0%, hardest felt and Volume 76%. It holds the key for 425 ms at 48 kHz. The six levels in dBFS are 10 log10 of the mean squared sample across both channels, referenced to amplitude 1. Column suffixes give the start and exclusive end in milliseconds from note-on. No per-note gain, room tail or release contributes. Compare matching key and velocity rows. To check ringing independently of level, subtract the 10–70 ms value from the later windows. The second command checks response after key release separately.
 
 The acoustic comparison uses a different alignment. Locate the first 2 ms at least a tenth of the peak 10 ms RMS in the first second. Compare 70–190 and 180–300 ms against 8–70 ms from that point. E7 at velocity 70 in the baseline changed by +0.2 and −2.6 dB. The recorded mf E7 changed by −10.8 and −15.8 dB. Microphones, room, voicing and player differ. These are clues to the shape of the sound, not targets for a gain curve.
+
+### What changed
+
+[Raw paired measurements](research/2026-12-22-balance.csv) compare `fd465f1` with `5e0180e`. The diagnostic was added in `42fbb0f`, before any sound changes. Its engine reproduces the baseline. For a repeat, run the same command at `42fbb0f` and `5e0180e` and join by MIDI note and velocity. The revised release build matched the independent offline render to the printed 0.001 dB precision.
+
+The table gives median **per-key changes** in stereo RMS from 10 to 125 ms in dB. Subtract each note's earlier level before taking the median. These figures describe the waveform, not a listener's loudness rating.
+
+| Register | v40 | v70 | v96 | v112 | v127 |
+|---|---:|---:|---:|---:|---:|
+| A0–E3 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| C4–C5 | +0.74 | +0.74 | +0.58 | +0.34 | 0.00 |
+| C6–E6 | −2.43 | −2.30 | −1.64 | −1.08 | −0.33 |
+| F6–C8, undamped | −3.32 | −3.67 | −3.03 | −1.66 | −0.24 |
+| C7–C8 | −3.78 | −3.85 | −2.91 | −1.63 | −0.25 |
+| E7 alone | −5.47 | −5.64 | −4.72 | −2.78 | 0.00 |
+
+- The median 70-to-127 range from C7 to C8 went from 13.30 to 16.43 dB. On the full 1–127 sweep, the first velocity reaching each note's previous v70 level ranged from 84 to 93, with a median of 87. E7 reached that level at 93. Use these numbers for the engine input. A saved controller curve can change what raw velocity reaches it.
+- On E7 at v70 the 70–190 ms level relative to 10–70 ms changed from +0.30 to −4.08 dB. The 180–300 ms level went from −2.43 to −7.74 dB. With the acoustic onset alignment above, the new E7 figures are −4.2 and −7.8 dB. Some of the clear, bell-like pitch remains. The early fade in the Iowa recording is stronger.
+- At v70 the largest single step between adjacent keys from C7 to C8 in the new model is about 4.7 dB, from E7 to F7. Over all nine velocities the largest step in MIDI 84–108 fell from 5.79 to 4.68 dB. Preserve individual variation and check the transition by ear.
+- Across all nine velocities the largest change in the 10–125 ms levels through E3 was 0.001 dB at the precision shown. The shared resonators allow minute differences even though bass hammer regulation is unchanged.
+
+### Trials and decisions
+
+1. **Touch alone.** Explored the transfer from MIDI velocity to hammer speed without touching the master, controller curve or output equalization. In `33fa162` the median of the per-key changes at v70 in the top octave was −3.69 dB, but E7 still held level into the second window. The first middle-register lift started above C3. A partial-pedal check showed residual contact on E3 after one second. Moving the start to E3 restored full clearance without changing damper code or relaxing the test.
+2. **Hammer and case.** Varied contact width, crown stiffness, strike position, mass, shank transfer, key stop and rail reaction independently. In isolation, moving the contact point changed the second partial more than the early decay. Heavy case excitation obscured the octave on soft D7. The selected wider footprint and response of the mounts to compression let the impact come through while preserving pitch. Stronger variants shortened C8 too far or gave the hardest strokes an intrusive knock.
+3. **Bearings and duplex.** Tried changing bridge leverage, local compliance, pin mobility, capo mobility, unison width, duplex damping and the offsets of the front lengths. Broad increases in loss cut D7 and C8 short. An extra frame resonance exaggerated E7 and was dropped. Two front segments on the E4 and F4 courses had uncoupled first modes at 2662.3 and 2663.7 Hz. Their motion reaches the played note through the shared frame. Reducing the coefficient tying front lengths to rear pin offsets from −0.52 to −0.05 moved those modes to 2708.1 and 2684.3 Hz. The speaking pitches and within-unison stagger remain unchanged. Other nearby sympathetic modes remain active.
+4. **Control.** With otherwise identical candidate hammer and bridge settings at v70, retaining the old duplex offsets gave an E7 change of −0.2 dB in the 70–190 ms window. Reducing the common offset to a tenth gave −4.0 dB. This led to the new offset and a modest rise in shared local loss at the short end. The [model notes](model.md#touch-across-the-keyboard) give the actual settings.
+5. **Listening.** Auditioned the two versions at one fixed gain per pair. Used six separate strikes from C7 to C8 at 70, E7 at 46, 70, 94 and 116, two fast runs at 68 and 93, chords spanning bass and melody at 70 and the same 1,363-note Blackwake performance. No added room, samples or recorded attacks. The change is easiest to hear in single strikes and the descending end of each run.
+
+### Cross-checks and limitations
+
+- Swept MIDI 89–108 with Room off in Player, Strings and Hall, both lid extremes, felt 0%, 50% and 100%, and velocities 40, 70 and 112. At 70, median top-octave changes across lid and felt were −3.77, −3.84 and −3.66 dB respectively. The reduction in the initial ring on E7 was most apparent at the bench.
+- All 88 notes grew between successive values of the nine-velocity sweep. A denser check used every nonzero velocity from C7 to C8. C7 has five small reversals at 117, 119, 121, 123 and 125, at most 0.394 dB. The previous version had four on C7, at most 0.405 dB, plus one on E7. Other notes in this octave increased at each step in the new version. No per-key gain correction was used.
+- Rechecked the previous release work. At velocity 79, 100 ms held and release 64, the MIDI 61–88 median at 100–140 ms after release changed from −7.3 to −7.4 dB relative to the last 40 ms held. At velocity 102, the undamped MIDI 89–100 median at 365–425 ms went from −12.3 to −12.9 dB relative to 10–70 ms.
+- A separate comparison file plays MIDI 21–108 ascending, all at 70, held for 300 ms, release velocity 64 and a one-second gap. It leaves the instrument alive between notes. The diagnostic resets each note. Both checks can be performed without setting up a second piano.
+- Two dry Player timing runs on the development Mac at 128 frames per block and 48 kHz had no late blocks for 8, 20 or 40 simultaneous strikes. With all 88 held under sustain, three of 375 blocks exceeded 2.67 ms in each run. The baseline also exceeded budget under this extreme load. The standard timing example, which includes a separate 38% Room stress run, also showed occasional late blocks at high polyphony. These are offline timing checks. The separate silent native callback test recorded 8,192 frames.

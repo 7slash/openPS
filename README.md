@@ -36,6 +36,8 @@ Play a few notes and watch **MIDI in → out** in the toolbar. Drag the **MIDI c
 
 ### Playing dynamics
 
+The [register adjustment](docs/model.md#touch-across-the-keyboard) gives the top octave a wider range between ordinary notes and accents. Try E7 at velocities 46, 70, 94 and 116 with the lid open and Room at zero. Let each sound fade before the next strike. The [measurements and listening notes](docs/research.md#what-changed) include all 88 keys.
+
 Version 0.8 models the bass and long bridges at eight locations. The strings, soundboard and air under the lid push back on each other. Try holding A4 and G5 for five seconds in Strings with Room at zero, then playing a bass octave under the sustain pedal. Repeat a note softly, then at MIDI velocities 95, 110 and 127. The hammer felt spreads under pressure and the action keeps moving between strikes. The felt control changes how the hammer compresses. The MIDI curve sets how easily you reach that range from your controller.
 
 ### Listening position
