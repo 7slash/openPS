@@ -1206,6 +1206,12 @@ impl Course {
             2 => &[-0.66, 0.66],
             _ => &[-1. - bias * 0.5, bias, 1. - bias * 0.5],
         };
+        // The principal bending plane can lean to either side of the
+        // hammer's line of travel. Reverse its small transverse projection
+        // gradually across the free span of the long bridge. Use that same
+        // signed projection for motion and force in advance_modes.
+        let roll =
+            ((note as f32 - 56.) / 12.).clamp(0., 1.) * ((92. - note as f32) / 9.).clamp(0., 1.);
         let wires = offsets
             .iter()
             .enumerate()
@@ -1214,7 +1220,9 @@ impl Course {
                 let clearance = [0., 0.000023, 0.000013][i]
                     * (scale.hammer_g / 9.).min(1.)
                     * (1. + 0.28 * (note as f32 * 3.2).sin());
-                Wire::new(&scale, d * spread, clearance)
+                let mut wire = Wire::new(&scale, d * spread, clearance);
+                wire.tilt *= 1. - 2. * roll;
+                wire
             })
             .collect();
         let angle = 0.26 + 1.05 * (note - 21) as f32 / 87.;

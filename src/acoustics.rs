@@ -150,6 +150,7 @@ impl RibMode {
 // adjacent ribs. Closer spacing raises the cutoff as inverse spacing
 // squared. Two broad bands account for unresolved and leaking modes.
 struct Bay {
+    mobility: [f32; 2],
     projection: [f32; 3],
     bending: [Band<1>; 2],
     modes: [RibMode; 10],
@@ -180,7 +181,15 @@ impl Bay {
             }
         };
         let angle = [0.30_f32, 0.46, 0.53, 0.66, 0.86, 1.02, 1.17, 1.30][i];
+        // The long bridge can move more readily in the two open bays.
+        // Load the two low bending bands here, where all the wires
+        // share the same displacement. Residues in m/s per newton.
+        let yielding = [0., 0., 0., 0., 0.70, 1., 0., 0.][i];
         Self {
+            mobility: [
+                0.000_026 + 0.000_60 * yielding,
+                0.000_048 + 0.000_40 * yielding,
+            ],
             bending: [Band::new(f, 3.7), Band::new(f * 3.64, 2.3)],
             // The broad body and the short-wave overtones spread over
             // the patch. Keep the transverse transition bands local.
@@ -436,10 +445,10 @@ impl Board {
             // larger share of the load through the common plate, where
             // it can reach other courses, and less into a local loss.
             self.velocity[i] = 1.33 * response[i]
-                + 0.000_026 * crown
+                + bay.mobility[0] * crown
                 + 0.000_046 * force[i]
                 + 0.000_090 * low
-                + 0.000_048 * body
+                + bay.mobility[1] * body
                 + 0.000_040 * mid
                 + 0.000_038 * high
                 + 0.000_020 * first

@@ -404,6 +404,31 @@ fn softening_the_hammer_does_not_add_an_extra_bright_attack() {
 }
 
 #[test]
+fn held_notes_at_the_bench_settle_into_a_quieter_ring() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        felt: 1.,
+        room: 0.,
+        ..Default::default()
+    });
+    let mut falls = Vec::new();
+    for note in 60..=84 {
+        piano.silence();
+        piano.note_on(note, 74);
+        let x = play(&mut piano, RATE * 1025 / 1000);
+        let level = |ms: usize| power(&x[ms * RATE / 1000..(ms + 60) * RATE / 1000]);
+        let first = level(5);
+        falls.push(10. * (level(365) / first).log10());
+        // Leave room for unison beats, while guarding every note
+        // against losing more than 26 dB in the first second.
+        assert!(level(965) > 0.0025 * first, "short ring at {note}");
+    }
+    falls.sort_by(f32::total_cmp);
+    assert!((-9.0..-4.0).contains(&falls[falls.len() / 2]), "{falls:?}");
+}
+
+#[test]
 fn held_treble_keeps_colour_as_the_fundamental_decays() {
     let mut piano = Piano::new();
     piano.configure(Settings {
