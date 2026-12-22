@@ -30,7 +30,10 @@ impl Damper {
         // long wedges give way to shallow pads on much lighter wires.
         // Scale stiffness and drag with that mass below, so free fall,
         // resting compression and the pedal clearance stay the same.
-        let participation = super::curve(note, &[(21, 1.), (55, 1.), (64, 0.19), (88, 0.105)]);
+        let participation = super::curve(
+            note,
+            &[(21, 1.), (55, 1.), (64, 0.19), (82, 0.122), (88, 0.06)],
+        );
         let mass = (0.016 - 0.008 * rank.min(1.)) * participation;
         let share = 1. / count as f32;
         let spring = mass * GRAVITY / SEATED;

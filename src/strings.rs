@@ -235,14 +235,15 @@ impl Scale {
                     (48, 0.119),
                     (69, 0.12),
                     (78, 0.106),
-                    (84, 0.089),
-                    (90, 0.093),
-                    // Preserve the quiet transition into the undamped
-                    // section. On the shortest wires a strike nearer
-                    // the capo brings out the second partial around C7.
-                    (92, 0.090),
-                    (96, 0.078),
-                    (108, 0.059),
+                    (84, 0.091),
+                    // Let the strike line sit a little farther from
+                    // the capo across the last dampers. Approach it
+                    // again on the shortest wires to keep quiet blows.
+                    (90, 0.106),
+                    (93, 0.098),
+                    (96, 0.081),
+                    (99, 0.059),
+                    (108, 0.049),
                 ],
             ),
         };
@@ -881,6 +882,7 @@ struct Action {
     stop_rate: f32,
     impact: f32,
     shank: f32,
+    mount: f32,
     flange: f32,
     bending: [Bend; 2],
     key_x: f32,
@@ -1176,6 +1178,7 @@ pub(super) struct Course {
     pub bridge: crate::acoustics::Contact,
     pub weights: [f32; 2],
     pub front_weights: [f32; 2],
+    treble: f32,
     undamped: bool,
     damper: Damper,
     mute: f32,
@@ -1252,26 +1255,33 @@ impl Course {
         // Estimate the extra compliance in m/N for a 405 mm wire.
         // Displacement = compliance * relaxed force, so the velocity
         // coefficient is compliance * relaxation rate / step duration.
-        let compliance = 3e-8 * middle * (scale.length / 0.405);
+        // The broad panel motion falls off towards the rim, but the
+        // pins can still yield locally. Let the three wires unload
+        // into a common bearing through the last damper section.
+        // Taper this extra mobility as the short spans stiffen.
+        let treble = ((note as f32 - 83.) / 7.).clamp(0., 1.);
+        let cap = treble.powi(2) * (-(note as f32 - 90.).max(0.) / 3.8).exp2();
+        let compliance = 3e-8 * (middle + 2. * cap) * (scale.length / 0.405);
         let rate = 1. - (-TAU * 5500. * DT).exp();
         let pins = Bearing {
             rate,
             flex: compliance * rate / DT,
-            mobility: (1. - 0.18 * middle) * 0.92 / bearing_areas
-                * curve(
-                    note,
-                    &[
-                        (21, 0.00079),
-                        (40, 0.00051),
-                        (48, 0.00025),
-                        (60, 0.000105),
-                        (69, 0.000050),
-                        (78, 0.000042),
-                        (84, 0.000026),
-                        (96, 0.000013),
-                        (108, 0.000002),
-                    ],
-                ),
+            mobility: 0.000_165 * cap
+                + (1. - 0.18 * middle) * 0.92 / bearing_areas
+                    * curve(
+                        note,
+                        &[
+                            (21, 0.00079),
+                            (40, 0.00051),
+                            (48, 0.00025),
+                            (60, 0.000105),
+                            (69, 0.000050),
+                            (78, 0.000042),
+                            (84, 0.000026),
+                            (96, 0.000013),
+                            (108, 0.000002),
+                        ],
+                    ),
             ..Bearing::default()
         };
         let capo_rate = 0.46;
@@ -1324,12 +1334,14 @@ impl Course {
                 .map(|w| w * curve(note, &[(21, 1.15), (64, 1.), (83, 0.67), (108, 0.37)])),
             bridge: crate::acoustics::Contact::new(note, leverage),
             weights: [angle.cos(), angle.sin()].map(|w| w * leverage),
+            treble,
             undamped: note >= 89,
             // The distributed rubbing loss acts in addition to the
             // two contact forces. A flatter pad wraps less of each
-            // wire. Taper the loss over the same change of felt.
+            // wire. Reduce its footprint again across the final pads
+            // where the bearing itself carries off more vibration.
             mute: curve(note, &[(21, 18.), (45, 32.), (72, 41.), (88, 44.)])
-                * (1. - 0.43 * ((note as f32 - 55.) / 9.).clamp(0., 1.))
+                * (1. - 0.43 * ((note as f32 - 55.) / 9.).clamp(0., 1.) - 0.18 * treble)
                 * DT,
             full: false,
             quiet_steps: 0,
@@ -1353,6 +1365,10 @@ impl Course {
         // at a higher speed. At full effort the action limits travel speed.
         let ratio = 1. + (self.scale.speed_ratio - 1.) * (1. - u * u);
         self.action.launch(speed * ratio, soft);
+        // Estimate the transfer from the shank through the action
+        // mounts near the treble cheek. Harder blows compress the
+        // mounting felt more. Use incident speed before rebound.
+        self.action.mount = self.treble * (0.20 + 0.29 * self.action.speed).min(1.);
         self.key.accelerate(self.action.key_speed);
         self.damper.raise();
     }
@@ -1622,6 +1638,10 @@ impl Course {
         self.pins.force += loads.bridge;
         self.capo.force += loads.bearing;
         loads.duplex = cap;
+        // Axial pull rocks less of the panel at the stiff treble
+        // end. Only change its radiation, leaving the pitch response
+        // to tension and the transverse bridge feedback intact.
+        loads.tension *= 1. - 0.70 * self.treble;
         loads.key = key;
         loads.bridge += tail;
         loads.bearing += cap;
@@ -1633,10 +1653,11 @@ impl Course {
         let stop = 2.18 * a.impact * (a.stop_rate / 0.053) + 1.25 * a.catch_load;
         a.flange += 0.15 * (a.shank - a.flange);
         let rail = 0.015 * a.flange + 0.13 * (a.shank - a.flange) + 0.031 * flex;
-        loads.rails = [stop, rail];
-        // Less of this impact reaches the rim, with the rapid component
-        // screened out by the mounting of the action.
-        loads.action = 0.58 * (stop + 0.013 * a.shank + 0.039 * flex);
+        loads.rails = [stop, (1. + 1.4 * a.mount) * rail];
+        // The case also receives some of the slower shank motion.
+        // Leave the front stop and returning key on their own path.
+        let shank = 0.013 * a.shank + 0.039 * flex;
+        loads.action = 0.58 * (stop + (1. + 4.6 * a.mount) * shank);
         loads
     }
 }

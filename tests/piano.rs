@@ -504,6 +504,34 @@ fn hard_restrikes_bring_out_the_third_partial() {
 }
 
 #[test]
+fn undamped_treble_settles_after_a_hard_strike_at_the_bench() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        felt: 1.,
+        lid: 1.,
+        room: 0.,
+        ..Default::default()
+    });
+    let ms = RATE / 1000;
+    let mut drops = Vec::new();
+    for note in 89..=100 {
+        piano.silence();
+        piano.note_on(note, 102);
+        // Keep the key down. The changing tone must come from the
+        // instrument itself, independent of the release mechanism.
+        let x = play(&mut piano, 425 * ms);
+        let hit = power(&x[10 * ms..70 * ms]);
+        drops.push(10. * (power(&x[365 * ms..]) / hit).log10());
+    }
+    // Allow individual unisons to beat. Avoid both the old sustained
+    // whistle and losing the whole undamped register after the attack.
+    drops.sort_by(f32::total_cmp);
+    let median = (drops[5] + drops[6]) * 0.5;
+    assert!((-17.0..-9.0).contains(&median), "{drops:?}");
+}
+
+#[test]
 fn treble_attack_leaves_an_audible_sustain() {
     let mut piano = Piano::new();
     piano.configure(Settings {
