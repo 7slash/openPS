@@ -9,6 +9,14 @@ The goal is a playable acoustic concert grand made entirely with physical modeli
 - **0.7** expanded the hard end of the velocity range. The [simulation audit](audit.md) isolated signal paths and identified deep cancellations during sustained notes.
 - **0.8** added eight bridge locations, 268 plate modes, pressure-dependent felt contact, action recovery between strikes, moving dampers, MIDI release velocity, packet timing and pressure feedback under the lid. Large volume rebounds fell from 14 to 4 in the 37-note hold test. This measures consistency, not perceptual realism.
 
+## Playing single notes above middle C
+
+The [single-key study](../README.md#build-and-test) lets you judge the edge of one strike in a quiet room. The starting point was `affb142`. On the revised instrument (`a6e0b4e`), the [isolated-note checks](model.md#single-notes-at-the-bench) show a softer attack in the upper middle register, with more brightness available as touch increases. The change is most apparent around G4 through E5. The bass hammer and bridge settings stay in place. The shared board and sympathetically ringing strings still change a low chord slightly.
+
+The listening comparison used the [Iowa acoustic piano recordings](https://theremin.music.uiowa.edu/MISpiano.html) and a previously paired digital take. The C5–C6 examples still have a steadier, longer early ring than the acoustic instrument. The references differ in touch, voicing and listening position. Matching their decay exactly would be a poor reason to shorten the treble across the scale.
+
+The Mac passed 101 offline tests in both test and release profiles, followed by the separate silent native audio, MIDI and recording check. No external MIDI keyboard was connected. In three timing runs at 48 kHz with 128-frame blocks, both Player and Strings met every deadline at 8, 20 and 40 simultaneous strikes with sustain down. Pressing all 88 keys at once missed 3–5 deadlines per 375 blocks.
+
 ## Next listening session
 
 Use the [build and diagnostic commands](../README.md#build-and-test). For live playing, start in Player with an open lid and 100% harder felt. Alternate between Room off and 38%. Play a low major chord starting on A1, then transpose it a semitone at a time through E2. Listen for the relation between the first strike and the sound that follows. For the earlier close comparison use Strings, balanced felt, open lid and Room at zero.
