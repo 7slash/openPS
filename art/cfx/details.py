@@ -15,21 +15,14 @@ def hinge_point(u,y,h):
     return (-800+u*cos(theta)-h*sin(theta),y,1006+u*sin(theta)+h*cos(theta))
 for i in range(47):
     u=2+i*34
-    rod('Lid_barrel_%02d'%i,'brass',hinge_point(u,512,25.5),hinge_point(u+33.6,512,25.5),3.45,.36,'Lid trim')
-for i,x in enumerate([-408,-222,0,222,408]):
-    rod('Desk_pin_'+str(i),'brass',(x-34,301,1010.5),(x+34,301,1010.5),2.55,.3,'Music_desk')
-# A real row of dampers, aligned with the speaking lengths.
-for i,((x,y,z),(u,v,_),voices) in enumerate(runs[:68]):
-    dx=(u-x)/(v-y)
-    w=5.5 if i<22 else 4.66
-    l=min(46-22*i/68, max(7,(v-680)*.14))
-    mid=749 if v>815 else v-l-15
-    if 22<=i<28:
-        mid=675+12*(i-22);l=26+2*(i-22)
-    m=x+(mid-y)*dx
-    pts=[(m+dx*t+q,mid+t) for q,t in [(-w,-l),(w,-l),(w,l),(-w,l)]]
-    slab('Damper_%03d'%(i+21),'ebony',pts,z+4,18,1,'Damper heads')
-# Brass screw bosses above the raised ribs of the frame.
-for i,(x,y) in enumerate([(-700,538),(-332,541),(152,541),(425,541),(-377,2531),(-589,2480),(-17,1560),(170,1372),(201,1140),(470,954)]):
-    rod('Crown_%02d'%i,'brass',(x,y,954),(x,y,961),16,1.2,'Crown fittings',12)
-    rod('Bolt_%02d'%i,'nickel',(x,y,961),(x,y,967),7.9,.55,'Crown fittings')
+    rod('Lid_barrel_%02d'%i,'brass',hinge_point(u,606,25.5),hinge_point(u+33.6,606,25.5),3.45,.36,'Lid trim')
+for x,y,n in legs:
+    capital(n+'_capital',x,y,615 if n!='Tail' else 633)
+for x,y,n in legs:
+    for sign in [-1,1]:
+        for suffix,d1,d2,r,mat in [('boss',41,45,34,'brass'),('race',45,46.5,26,'nickel'),('cap',46.5,49,18,'brass'),('stud',49,51,8,'brass')]:
+            rod(n+'_'+suffix+str(sign),mat,(x+d1*sign,y,47),(x+d2*sign,y,47),r,1,'Supports')
+    box(n+'_heel','ink',x-43,y-43,122,86,86,5,1,'Supports')
+for i,y in enumerate([688,1423,2385]):
+    rod('Hinge_'+str(i),'brass',(-807,y-47,998),(-807,y+47,998),6,1,'Lid_hinges')
+    box('Hinge_tab_'+str(i),'brass',-804,y-46,960,4,92,32,1,'Lid_hinges')

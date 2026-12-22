@@ -1,25 +1,30 @@
-# Concert grand · review model
+# Concert grand · second visual study
 
-Open [Concert-Grand.sc](Concert-Grand.sc) directly in SolidCraft. The piano faces negative Y. Dimensions are in millimetres. The music desk is a solid panel. The artwork is intentionally unbranded.
+Open [Concert-Grand.sc](Concert-Grand.sc) in SolidCraft for the editable assembly. All dimensions are in millimetres and the player sits at negative Y. The case has a full-length curved rim, split lid, 88 keys, solid crowned music desk, plate, strings, pins, damper heads, pedal lyre and double casters. The case and plate are unbranded.
 
-The SolidCraft file includes the case, split lid, 88 keys, plate, strings, tuning pins, damper heads, underframe and three double casters. The Blender studio adds surface profiles, small fittings, material finishes and lighting. The USDZ is a portable open pose with simpler materials for independent inspection. The [checks](CHECKS.md) describe what was measured.
+For the finished surfaces, use the Blender scene. It reads the exported solids, rounds the casting sections, reconstructs string and tuning hardware from the same coordinates, and adds procedural wood, lacquer, metal and key surfaces. The saved scene opens on the studio camera. The two USDZ files carry simpler materials for portable inspection. The plate study removes the lid, prop assembly and music desk. No application assets are changed.
 
-## Rebuilding
+## Rebuild the review
 
-Run from the repository root with Python 3, SolidCraft and Blender installed. These steps only write to target and dist. No network access or image assets are needed. Set SOLIDCRAFT_CLI to override the default macOS executable. Set NO_GPU=1 for CPU rendering.
+From the repository root, use Python 3, SolidCraft with its CLI, and Blender (tested with 5.3.1). No network, texture downloads or reference images are needed. Set SOLIDCRAFT_CLI to override the macOS executable and NO_GPU=1 to render on the CPU. Intermediate files go to target/cfx2 and review files to dist/cfx2.
 
 ```sh
-sh art/cfx/build.sh
-cp target/cfx/piano6.sc dist/cfx/Concert-Grand.sc
-SAVE_STUDIO=1 sh art/cfx/render.sh 6 hero,high,detail 2232 40
-sh art/cfx/render.sh 6 side,player,cover,back,strings,lyre,profile,touch,castor 1728 28
-sh art/cfx/render.sh 6 harp 1536 30
-sh art/cfx/render.sh 6 underframe 1590 24
-CONCERT=1 TAG=recital- sh art/cfx/render.sh 6 concert,keys,nocturne 1992 32
-blender -b --factory-startup dist/cfx/Concert-Grand.blend --python-exit-code 1 -P art/cfx/portable.py
+sh art/cfx/build.sh 8
+python3 art/cfx/verify.py
+cp target/cfx2/piano8.sc dist/cfx2/Concert-Grand.sc
+sh art/cfx/render.sh 8 hero,cap,throat 1944 32
+RECITAL=1 TAG=print- sh art/cfx/render.sh 8 catalog,auditorium 1980 31
+CONCERT=1 TAG=recital- sh art/cfx/render.sh 8 concert,keys,nocturne,rack 1680 24
+TAG=other- sh art/cfx/render.sh 8 detail,player,lyre,pedals,side,back,cover,castor,underframe 1500 19
+TAG=other- sh art/cfx/render.sh 8 hitch,high,strings 1740 24
+SAVE_STUDIO=1 TAG=plan- sh art/cfx/render.sh 8 harp 1540 27
+for mode in 0 1; do
+  PLATE_STUDY=$mode blender -b --factory-startup dist/cfx2/Concert-Grand.blend --python-exit-code 1 -P art/cfx/portable.py
+done
 python3 art/cfx/gallery.py
+python3 art/cfx/package.py
 ```
 
-Open dist/cfx/Gallery.html locally and use the arrow keys to review angles. The instrument in the app is unchanged. The experimental open, half and shut camera names generate separate preview files with projection data in dist/cfx.
+Open Gallery.html locally. Arrow keys cycle between views and a click expands a render. Keep the PNGs beside the HTML when moving the folder. The review archive includes all views and the four model files.
 
-Stage 6 is the complete assembly. The CAD command generator records a full interference audit. The studio reads the SolidCraft OBJ export and reconstructs wires and tuning hardware from the same scale coordinates. The plate plan and string detail views hide the lid, prop and desk. The underframe view removes the floor. The closed view folds out the front leaf and stows the desk. The portable scene contains the instrument alone. Reopening the USDZ after export checks object count, materials and overall bounds.
+The overhead and casting studies remove the lid and desk. The elevated front view removes just the music desk. The closed view folds the front leaf forward and stows the prop and desk. The underside camera removes the floor and adds a work light, so render it last in a batch. See [checks and limitations](CHECKS.md) and the [reference log](../../docs/research.md).

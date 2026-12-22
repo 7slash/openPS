@@ -1,50 +1,61 @@
-"""The string scale and small mechanical parts of the full SolidCraft assembly."""
+"""The winding and plain-wire fields cross in separate horizontal planes."""
 def sample(points,u):
     for a,b in zip(points,points[1:]):
         if u<=b[0]:
             t=(u-a[0])/(b[0]-a[0])
             return tuple(p+t*(q-p) for p,q in zip(a[1:],b[1:]))
     return points[-1][1:]
-bass=[(0,-502,2290),(4,-456,2080),(10,-343,1711),(16,-209,1410),(21,-113,1194)]
-discant=[(22,-383,2308),(26,-262,2128),(32,-180,1816),(38,-109,1510),(43,-43,1316),(50,75,1095),(56,178,961),(62,302,845),(70,444,755),(78,561,707),(87,684,672)]
-start=[(0,-679),(21,-365),(22,-289),(49,117),(50,189),(66,389),(67,458),(87,690)]
-wires=[];runs=[]
+bass=[(0,101,105),(7,136,99),(8,159,146),(11,195,172),(14,217,212),
+      (17,234,263),(19,245,310),(21,253,362)]
+discant=[(22,109,202),(25,128,249),(30,153,311),(34,171,363),
+         (38,197,413),(44,244,502),(49,284,565),
+         (55,330,620),(61,374,664),(68,423,702),(74,457,721),(81,494,740),(87,529,752)]
+start=[(0,57),(7,92),(12,117),(21,160),(22,183),(49,342),
+       (50,359),(66,436),(67,452),(87,530)]
+wires=[];runs=[];pins=[];courses=[];damper_heads=[]
+def shaft(k):
+    u,=sample(start,k)
+    return u,front_curve(u)-.4
 for k in range(88):
     num=1 if k<8 else 2 if k<13 else 3
     wound=k<=21
-    x,=sample(start,k);u,v=sample(bass if wound else discant,k)
-    z=885 if wound else 869
-    y=565
-    r=1.76-.052*k if wound else .53-.0018*(k-22)
-    inc=7 if num==2 else 3.9
+    u,v=shaft(k)
+    h,l=sample(bass if wound else discant,k)
+    z=892 if wound else 869
+    x,y=xy(u,v);x2,y2=xy(h,l)
+    r=1.69-.051*k if wound else .52-.0018*(k-22)
+    inc=6.4 if num==2 else 3.68 if wound else 2.58 if k<38 else 3.2
     for i in range(num):
         gap=(i-(num-1)/2)*inc
-        a=(x+gap,y,z);b=(u+gap,v,z)
+        a=(x+gap,y,z);b=(x2+gap,y2,z)
         n='Wire_%03d_%d'%(k+21,i+1)
         rod(n,'copper' if wound else 'steel',a,b,r,0,'Strings')
         wires.append([n,a,b,r,k])
-    runs.append([[x,y,z],[u,v,z],num])
-assert len(wires)==243
-(OUT/'strings.json').write_text(json.dumps(dict(wires=wires,runs=runs)))
-# Each swivel fork carries two wheel cheeks and a pair of turned hub caps.
-for x,y,n in legs:
-    for sign in [-1,1]:
-        for suffix,d1,d2,r,mat in [('boss',41,45,34,'brass'),('race',45,46.5,26,'nickel'),('cap',46.5,49,18,'brass'),('stud',49,51,8,'brass')]:
-            rod(n+'_'+suffix+str(sign),mat,(x+d1*sign,y,47),(x+d2*sign,y,47),r,1,'Supports')
-    box(n+'_heel','ink',x-43,y-43,122,86,86,5,1,'Supports')
-    if stage<4: box(n+'_shoulder','ink',x-60,y-62,514,120,124,12,2,'Supports')
-for i,x in enumerate([-91,0,91]):
-    # Broad toe curves, rolled underneath at the leading edge.
-    outline=[(x-10,151),(x-16,113)]
-    curve(outline,(x-26,64),(x-28,43),(x,41),10)
-    curve(outline,(x+28,43),(x+26,64),(x+16,113),10)
-    outline+=[(x+10,151)]
-    slab('Pedal_spoon_'+str(i),'brass',outline,65,16,5,'Lyre')
-    box('Pedal_felt_'+str(i),'felt',x-19,238,63,38,7,36,2,'Lyre')
-# Large twin brass leaves on the straight side and small trim under the fall.
-for i,y in enumerate([641,1488,2285]):
-    box('Hinge_tab_'+str(i),'brass',-804,y-46,960,4,92,32,1,'Lid_hinges')
-for i in range(3):
-    cmd('solid.combine',target='Pedal_'+str(i),tools=['Pedal_spoon_'+str(i)],name='Spoon_union_'+str(i),operation='join')
-    del parts['Pedal_spoon_'+str(i)]
-    cmd('solid.cylinder',operation='cut',name='Pedal_slot_'+str(i),targets=['Pedal_felt_'+str(i)],base=[(i-1)*91,237,81],axis=[0,1,0],height=9,radius=12)
+        # Three staggered rows of tuning pins either side of each break.
+        q=u+gap/SX
+        if k<22:
+            q=60+(q-57)*.8
+        elif k<50:
+            q=192+(q-183)*.92
+        elif k<67:
+            q=360+(q-359)*.958
+        else:
+            q=451+(q-452)*.951
+        f=braid_y(q)
+        yy=min(896,f+(12 if k<22 else 15)+i*4.8)
+        if k<8:yy=886+(k%2)*5
+        pins.append(xy3(q,yy,854))
+    runs.append([[x,y,z],[x2,y2,z],num])
+    courses.append([u,v,h,l])
+    if k>=68:continue
+    pv=(768+(u-70)*.04 if wound else 772+(u-182)*.025)
+    mid=xy(0,pv)[1]
+    half_len=(46-15*k/68) if wound else (33-16*(k-22)/45)
+    dx=(x2-x)/(y2-y)
+    m=x+(mid-y)*dx
+    w=5.5 if k<22 else 4.55
+    pts=[(m+dx*t+q,mid+t) for q,t in [(-w,-half_len),(w,-half_len),(w,half_len),(-w,half_len)]]
+    slab('Damper_%03d'%(k+21),'ebony',pts,z+3,17,1,'Damper heads')
+    damper_heads.append([m,mid,z,dx,w,half_len])
+assert len(wires)==len(pins)==243
+(OUT/'strings.json').write_text(json.dumps(dict(wires=wires,runs=runs,pins=pins,courses=courses)))

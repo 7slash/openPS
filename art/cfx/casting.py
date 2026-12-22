@@ -1,6 +1,15 @@
-"""Soundboard planking, scale furniture, perimeter screws and crown ribs."""
-# Warm bronze perimeter with a rolled fillet above the flange.
+"""Cast shoulders, rolled ports and bearing seats on the surveyed concert plate."""
+from mathutils.geometry import tessellate_polygon
+exec(compile((src/'drawing.py').read_text(),str(src/'drawing.py'),'exec'))
+scale=json.loads((work/'strings.json').read_text())
+runs=scale['runs']
 edge=meta['edge']
+shader('gold edge',(.79,.389,.115),.21,.81,.23,.12)
+shader('cast shade',(.275,.071,.0125),.315,.68,.115)
+shader('fine brass',(.62,.296,.077),.23,.89,.22)
+shader('quenched',(.124,.115,.105),.185,.94,.17)
+shader('plated pin',(.543,.507,.459),.16,.94,.27)
+shader('green baize',(.031,.093,.057),.79)
 def inset(path,d):
     out=[]
     for i,(x,y) in enumerate(path):
@@ -8,64 +17,83 @@ def inset(path,d):
         dx=x1-x0;dy=y1-y0;t=d/hypot(dx,dy)
         out.append((x-dy*t,y+dx*t))
     return out
-rim=inset(edge,81)
-rail([(x,y,880.7) for x,y in rim],6,5,'plate','Case mouldings')
-rail([(x,y,898) for x,y in inset(edge,65)],2.25,3,'umber','Case mouldings')
-rail([(x,y,988) for x,y in inset(edge,65)],1.8,2.4,'umber','Case mouldings')
-rail([(x,y,971) for x,y in inset(edge,65)],2.1,1.1,'umber','Case mouldings')
-rail([(x,y,860) for x,y in inset(edge,95)],15,9,'plate','Case mouldings')
-inner_screws=inset(edge,108)
-def bolt(x,y,z,size=1):
-    v=V((x,y,z));g='Case screws'
-    spin(v,Z,[(-1,16*size),(3,15*size),(6,13*size),(7,10*size)],'plate',g,24)
-    torus(v+V((0,0,7)),Z,9*size,1.1*size,'bronze',g,20,6)
-    cyl(v+V((0,0,7)),v+V((0,0,12)),7.5*size,'nickel',g,6,.65)
-    cyl(v+V((0,0,12)),v+V((0,0,12.8)),4.7*size,'steel',g,12)
-    cuboid(v+V((0,0,12.96)),(6.7*size,.9*size,.35),'graphite',g)
-for x,y in inner_screws[1:-1:3]:bolt(x,y,854,.94)
-for y in range(785,2380,210):
-    bolt(-725,y,855,.82)
-    cyl((-725,y,811),(-725,y,855),11,'plate','Case screws',24)
-# Cast ribs, foot fillets and a central bead. Leave the face clean of lettering.
-for a,b in [((-700,534),(-377,2531)),((-332,548),(-589,2480)),((-331,580),(-17,1560)),((-330,593),(170,1372)),((152,525),(201,1140)),((424,525),(470,954))]:
-    p=V((*a,954));t=V((*b,954));d=(t-p).normalized();e=V((d.y,-d.x,0))
-    for sign in [-1,1]:
-        off=e*sign*8+V((0,0,-1.5))
-        cyl(p+off,t+off,3.05,'plate','Trellis relief',14)
-        beam(p+e*sign*11.3+d*9-V((0,0,28)),t+e*sign*11.3-d*9-V((0,0,28)),5,5,'plate','Trellis relief',2.3)
-    cyl(p+d*15,t-d*15,1.55,'brass','Trellis relief',12)
-    for h,dirn in [(p,d),(t,-d)]:
-        q=h+dirn*33
-        cyl(h-V((0,0,24)),q-V((0,0,24)),10,'plate','Trellis relief',20,1)
-for x,y,r in layout['ports']:
-    torus((x,y,856),Z,r+12,.95,'bronze','Port beads',48)
-    spin((x,y,819),Z,[(0,r-1.2),(5,r-1.2),(20,r-1.2),(23,r-2.7),(25,r-2.7),(25,r)],'bronze','Port beads',48,True)
-    cyl((x,y,815.1),(x,y,815.3),r+1,'spruce','Port beads',48)
-# Continuous cast web along the pin field and the staggered duplex rail.
-rail([(-705,509,859),(697,509,859)],9,8,'plate','Web')
-for i in range(26):bolt(-687+i*54,509,858,.37)
-for a,b in [(0,22),(22,50),(50,67),(67,88)]:
-    row=runs[a:b];z=row[0][0][2]
-    rail([(x,589,z-3.2) for (x,_,_),_,_ in row],6,9,'brass','Pressure rails')
-    for k,((x,_,_),_,voices) in enumerate(row):
-        for j in [-1,1]:
-            cyl((x+j*3.2,633,z-4),(x+j*3.2,633,z+2.8),1.85,'brass','Pressure rails',12,.5)
-        if not k%4:
-            cyl((x,589,855),(x,589,z+3.4),3,'nickel','Pressure rails',12,.5)
-            cuboid((x,589,z+3.6),(4.5,.7,.25),'graphite','Pressure rails')
-# Winding relief at the point where the copper winding starts, then the hitch loop.
-for nm,start,end,r,k in scale['wires']:
-    dv=(V(end)-V(start)).normalized()
-    at=V(end)+dv*22
-    torus(at,Z,2.1,.53,'steel','Hitch loops',10,5)
-    if k<=21:
-        for i in range(14):
-            torus(V(end)-dv*(19+i*1.22),dv,r,.21,'copper','Wound ends',10,5)
-# Separate rosewood caps on the two bridges. Two staggered rows of bridge pins.
-for row in [runs[:22],runs[22:]]:
-    rail([(x,y-15,z-6) for _,(x,y,z),_ in row],3.5,6,'umber','Bridge carving')
-    for a,b,voices in row:
-        d=(V(b)-V(a)).normalized()
-        for i in range(voices):
-            at=V(b)+V(((i-(voices-1)/2)*4.1,0,0))-d*10
-            cyl(at-V((0,0,6)),at+V((.6,0,3)),1.04,'steel','Bridge carving',9)
+def poly_area(p):
+    return sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(p,p[1:]+[p[0]]))/2
+def rolled_outline(name,outline,section,mat,groupname):
+    """Give a continuous casting a moulded section, including all three eyes."""
+    loops=[]
+    for i,p in enumerate(outline):
+        loop=p if (poly_area(p)>0)==(i==0) else p[::-1]
+        loops.append([V((x,y,0)) for x,y in loop])
+    basis_xy=[]
+    for loop in loops:
+        knots=[]
+        for i,w in enumerate(loop):
+            a=(w-loop[i-1]).normalized();b=(loop[(i+1)%len(loop)]-w).normalized()
+            m=(a+b)/max(1.+a.dot(b),.72)
+            knots.append(V((-m.y,m.x,0)))
+        basis_xy.append(knots)
+    verts=[];faces=[]
+    per=sum(map(len,loops))
+    for level,(t,z) in enumerate(section):
+        rings=[]
+        for loop,inside in zip(loops,basis_xy):
+            points=[a+d*t+V((0,0,z)) for a,d in zip(loop,inside)]
+            rings.append(points)
+            j=len(verts);verts.extend(points)
+            if level:
+                for k in range(len(points)):
+                    a=j+k;b=j+(k+1)%len(points)
+                    faces.append((a-per,b-per,b,a))
+        if level in (0,len(section)-1):
+            for a,b,c in tessellate_polygon(rings):
+                a+=level*per;b+=level*per;c+=level*per
+                if ((verts[b]-verts[a]).cross(verts[c]-verts[a]).z>0)==(level==0):a,b=b,a
+                faces.append((a,b,c))
+    return mesh(name,verts,faces,mat,groupname)
+# The neck broadens into each arm as a single surface. No separate bars at the X.
+objects['Cast_frame'].hide_render=True
+section=[(2.6,916),(.7,916.75),(0,918.6),(0,945)]
+section.extend((5.55*(1-cos(j*pi/18)),945+7.9*sin(j*pi/18)) for j in range(1,10))
+section.extend([(6.2,953.0),(6.7,953.015)])
+rolled_outline('Continuous cast plate web',layout['web'],section,'plate','Harp')
+# Perimeter lip, visible liner and string bedding.
+for d,z,w,h,m in [(65,900,2.4,3,'umber'),(64,985,2,1.6,'umber'),(64,972,1.4,1.8,'umber'),
+                  (76,879,7,4,'plate'),(86,858,12,10,'plate'),(93,856,5,4,'gold edge')]:
+    rail([(x,y,z) for x,y in inset(edge,d)],w,h,m,'Case mouldings')
+rail([(x,y,854) for x,y in layout['apron']],9,6,'plate','Bridge flange')
+def bolt(p,r=8,g='Cap screws',brass=False):
+    p=V(p)
+    spin(p,Z,[(-.8,r*1.68),(.5,r*1.62),(2,r*1.46),(2.2,r*1.27)],'plate',g,28)
+    torus(p+V((0,0,2.5)),Z,r*1.08,.72,'bronze',g,22,6)
+    cyl(p+V((0,0,2)),p+V((0,0,6)),r,'fine brass' if brass else 'plated pin',g,12,1.2)
+    cuboid(p+V((0,0,6.18)),(r*1.5,r*.175,.4),'quenched',g,Matrix.Rotation(.54,3,'Z'))
+for u,v,r in layout['lands']:
+    x,y=xy(u,v)
+    if v>=890 or v<90:bolt((x,y,952.8),7.75)
+    spin((x,y,854),Z,[(0,1.1*r*SX),(5,r*SX),(31,.72*r*SX),(55,.78*r*SX),(62,r*SX*.9)],'plate','Cast feet',28)
+bolt(xy3(117.4,345,953),6.5)
+# Number and placement follow the full-height reference. Rolled lips turn down
+# into deep, shaded mouths with the grain of the soundboard visible below.
+for i,(x,y,r) in enumerate(layout['ports']):
+    spin((x,y,854),Z,[(-4,r+23),(0,r+23),(1.1,r+19),(4,r+16),(7.8,r+14),
+                       (10.8,r+10.5),(12,r+6),(10.5,r+3.7),(7,r+.3),(2,r-1.1),
+                       (-16,r-1.1),(-16,r+1)],'plate','Port mouldings',88,True)
+    torus((x,y,865.7),Z,r+8,.87,'gold edge','Port mouldings',88,8)
+    torus((x,y,854.3),Z,r+23,.58,'cast shade','Port mouldings',88,6)
+    spin((x,y,814),Z,[(0,r-1),(9,r-1),(23,r-1.2),(28,r-1.3),(28,r+1),(0,r+1)],'bronze','Port mouldings',72,True)
+x,y,r=layout['cup']
+spin((x,y,854),Z,[(-1,r+17),(2,r+11),(8,r+6),(9,r+3),(6,r),(0,r-1),(-15,r-3),(-15,r+2)],'plate','Recess',64,True)
+torus((x,y,862.5),Z,r+4,1,'gold edge','Recess',64)
+# No maker's emblems or lettering. This location carries a blank inset.
+cyl((x,y,838),(x,y,845),r-4,'umber','Recess',64,1.4)
+for j,p in enumerate(inset(edge,74)):
+    if j in (1,7,13,19,26,32,40,49,57,65,73,82,89,95,101,107):bolt((*p,881),6.2)
+for u,v in [(51,895),(149,895),(181,895),(349,895),(440,895),(530,895),(258,437),(345,613),(435,683)]:
+    if u in (149,181,349,440):continue
+    bolt(xy3(u,v,854),6.7)
+rail([xy3(i,901,855) for i in (49,538)],8,9,'plate','Front casting')
+rail([xy3(i,905,853) for i in (49,538)],7,9,'felt','Front casting')
+for n in ('stringwork',):
+    f=src/(n+'.py')
+    exec(compile(f.read_text(),str(f),'exec'))

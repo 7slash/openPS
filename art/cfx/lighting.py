@@ -63,3 +63,26 @@ relief('brass',.00072,.145,.000039)
 relief('felt',.0013,.72,.00037)
 relief('satin',.00085,.17,.00004)
 relief('ebony',.00055,.12,.000056)
+# The plate's rolled mouths and the soundboard underneath them receive less
+# skylight. Use object-space contact shading on those two materials only.
+def contact_material(label,reach,dark):
+    m=materials[label]
+    nodes=m.node_tree.nodes;wire=m.node_tree.links.new
+    bs=nodes['Principled BSDF'];port=bs.inputs['Base Color']
+    ao=nodes.new('ShaderNodeAmbientOcclusion');ao.inputs['Distance'].default_value=reach;ao.samples=6
+    fac=nodes.new('ShaderNodeValToRGB')
+    fac.color_ramp.elements[0].position=.12;fac.color_ramp.elements[1].position=.865
+    fac.color_ramp.elements[0].color=(*dark,1)
+    wire(ao.outputs['AO'],fac.inputs[0])
+    mul=nodes.new('ShaderNodeMixRGB');mul.blend_type='MULTIPLY';mul.inputs[0].default_value=1.
+    if port.is_linked:wire(port.links[0].from_socket,mul.inputs[1])
+    else:mul.inputs[1].default_value=port.default_value
+    wire(fac.outputs[0],mul.inputs[2]);wire(mul.outputs[0],port)
+if os.getenv('USE_OCCLUSION'):contact_material('spruce',.148,(.19,.13,.08))
+if os.getenv('USE_OCCLUSION'):contact_material('plate',.111,(.41,.32,.26))
+# Very narrow white reflections distinguish wire from the blond wood below.
+softbox('Wire kicker',(-1.83,1.46,2.06),(-.07,1.2,.93),(.135,2.61),23,(.91,.94,1))
+softbox('Hitch side',(2.27,.63,1.71),(.06,.85,.92),(.094,2.27),17,(1,.91,.83))
+# High, soft side strips put a narrow specular trace on the rolled mouldings.
+softbox('Bridge side',(-2.75,1.53,2.91),(0,1.4,.87),(.205,3.1),136,(1,.9,.75))
+softbox('Port edge',(2.82,2.3,2.38),(-.33,1.3,.83),(.115,2.5),98,(1,.98,.9))

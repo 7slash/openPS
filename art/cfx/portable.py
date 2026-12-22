@@ -1,11 +1,14 @@
 """A self-contained, rotatable USDZ of the open pose. Run in the saved studio."""
 from pathlib import Path
-import bpy,zipfile
+import bpy,zipfile,os
 from mathutils import Vector
-out=Path.cwd()/'dist/cfx/Concert-Grand.usdz'
+study=os.getenv('PLATE_STUDY')=='1'
+out=Path.cwd()/'dist/cfx2'/('Plate-Study.usdz' if study else 'Concert-Grand.usdz')
+omit={'Reflection cards','Studio','Cameras'}
+if study:omit.update({'Lid','Lid trim','Music_desk','Stay'})
 for o in list(bpy.context.scene.objects):
     if (o.type!='MESH' or o.hide_render or o.hide_viewport or
-        any(c.name in {'Reflection cards','Studio','Cameras'} for c in o.users_collection)):
+        any(c.name in omit for c in o.users_collection)):
         bpy.data.objects.remove(o,do_unlink=True)
 # Quick Look uses its own environment lighting. Retain a portable PBR surface.
 for m in bpy.data.materials:
@@ -41,5 +44,6 @@ coords=[o.matrix_world@Vector(corner) for o in meshes for corner in o.bound_box]
 size=[max(c[i] for c in coords)-min(c[i] for c in coords) for i in range(3)]
 print('Round trip',count,len(meshes),size,'materials',len(bpy.data.materials),flush=True)
 assert len(meshes)==count
-assert 1.59<size[0]<1.66 and 2.749<size[1]<2.76 and 1.85<size[2]<1.93
+assert 1.59<size[0]<1.66 and 2.749<size[1]<2.76
+assert (1.0<size[2]<1.05) if study else (1.85<size[2]<1.93)
 assert len(bpy.data.materials)>=14

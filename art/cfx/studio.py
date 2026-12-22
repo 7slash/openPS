@@ -6,8 +6,8 @@ from pathlib import Path
 from bpy_extras.object_utils import world_to_camera_view
 V=Vector
 root=Path.cwd()
-work=root/'target/cfx'
-dest=root/'dist/cfx'
+work=root/'target/cfx2'
+dest=root/'dist/cfx2'
 src=root/'art/cfx'
 args=sys.argv[sys.argv.index('--')+1:]
 stage=int(args[0]); names=args[1].split(','); pixels=int(args[2]); spp=int(args[3])
@@ -60,13 +60,13 @@ def shader(name,rgb,rough=.27,metal=0,coat=0,coatrough=.065):
 shader("ink",(.00135,.0015,.00197),.047,.01,.32,.022)
 shader("satin",(.0043,.0046,.0052),.34,.025,.02,.18)
 shader("shadow",(.0025,.0022,.003),.68)
-shader("ebony",(.005,.0049,.0051),.238,.04,.24,.19)
-shader("ivory",(.89,.869,.805),.185,0,.27,.11)
-shader("plate",(.658,.249,.062),.32,.69,.23,.21)
+shader("ebony",(.0035,.00325,.00310),.285,.01,.13,.245)
+shader("ivory",(.801,.774,.707),.263,0,.13,.185)
+shader("plate",(.616,.265,.096),.259,.847,.205,.155)
 shader("brass",(.90,.521,.153),.172,.91,.27,.11)
-shader("steel",(.36,.384,.417),.21,.93,.11)
+shader("steel",(.39,.42,.44),.189,.96,.135)
 shader("nickel",(.466,.425,.358),.145,.89,.2)
-shader("copper",(.505,.171,.046),.232,.88,.17)
+shader("copper",(.526,.211,.09),.21,.92,.16)
 shader("felt",(.215,.002,.007),.87)
 shader("umber",(.034,.008,.004),.315,.02,.24)
 shader("graphite",(.032,.035,.04),.268,.76,.2)
@@ -76,7 +76,12 @@ def grain(matname,c1,c2,stretch,rough,coat):
     m=shader(matname,c1,rough,0,coat,.135)
     nd=m.node_tree.nodes;lk=m.node_tree.links.new
     tex=nd.new('ShaderNodeTexCoord');scale=nd.new('ShaderNodeVectorMath');scale.operation='MULTIPLY';scale.inputs[1].default_value=stretch
-    lk(tex.outputs['Object'],scale.inputs[0])
+    if matname=='spruce':
+        rotate=nd.new('ShaderNodeVectorRotate')
+        rotate.rotation_type='Z_AXIS'
+        rotate.inputs['Angle'].default_value=radians(-35.5)
+        lk(tex.outputs['Object'],rotate.inputs[0]);lk(rotate.outputs[0],scale.inputs[0])
+    else:lk(tex.outputs['Object'],scale.inputs[0])
     noise=nd.new('ShaderNodeTexNoise');noise.inputs['Scale'].default_value=1;noise.inputs['Detail'].default_value=3
     lk(scale.outputs[0],noise.inputs[0])
     ramp=nd.new('ShaderNodeValToRGB')
@@ -84,7 +89,10 @@ def grain(matname,c1,c2,stretch,rough,coat):
     ramp.color_ramp.elements[0].position=.25;ramp.color_ramp.elements[1].position=.74
     lk(noise.outputs[0],ramp.inputs[0]);lk(ramp.outputs[0],nd['Principled BSDF'].inputs['Base Color'])
 grain('wood',(.021,.003,.0008),(.15,.029,.007),(4,3,137),.22,.5)
-grain('spruce',(.27,.097,.023),(.745,.437,.177),(370,3,5),.37,.21)
+grain('spruce',(.337,.156,.048),(.613,.364,.156),(740,4,4),.43,.085)
+grain('key front',(.579,.528,.43),(.717,.682,.592),(8,7,1450),.31,.1)
+grain('ebony pore',(.00087,.00065,.00052),(.0084,.0072,.0067),(2140,38,1960),.24,.13)
+shader('key side',(.129,.112,.082),.56)
 def mesh(name,verts,faces,mat,g,bev=0,smooth=True,clean=False):
     data=bpy.data.meshes.new(name)
     data.from_pydata([tuple(i*.001 for i in p) for p in verts],[],faces)
@@ -107,9 +115,18 @@ def mesh(name,verts,faces,mat,g,bev=0,smooth=True,clean=False):
 def cad():
     verts=[];faces=[];name=None;off=1
     def finish():
-        if name.startswith(('Crown_', 'Bolt_', 'Damper_0', 'Bass_bridge','Treble_bridge')):return
+        if name.startswith(('Damper_', 'Bass_bridge', 'Treble_bridge')):return
         a=P[name]
-        mesh(name,verts,faces,a['mat'],a['group'],a['bevel'],True,True)
+        mat='ebony pore' if name.startswith('Sharp_') else a['mat']
+        # The removable prop and its mounting shoe come off together in plan.
+        group='Stay' if name in ('Stick_socket','Prop_corbel') else a['group']
+        part=mesh(name,verts,faces,mat,group,a['bevel'],True,True)
+        if name.startswith(('Natural_', 'Lip_')):
+            part.data.materials.append(materials['key front'])
+            part.data.materials.append(materials['key side'])
+            for facet in part.data.polygons:
+                if facet.normal.y<-.95:facet.material_index=1
+                elif abs(facet.normal.x)>.95:facet.material_index=2
     for line in base.with_suffix('.obj').open():
         if line.startswith('o '):
             if name: finish()
@@ -163,6 +180,8 @@ cams={
 }
 if (src/'fittings.py').exists():exec((src/'fittings.py').read_text())
 
+if os.getenv('RECITAL'):
+    exec((src/'recital.py').read_text())
 if os.getenv('CONCERT'):
     exec((src/'concert.py').read_text())
 for o in S.objects:

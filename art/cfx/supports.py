@@ -5,9 +5,9 @@ seat=[(644,929),(655,919),(705,903),(727,884),(734,884),(734,936),(644,936)]
 slab('Prop_corbel','ink',seat,0,80,2.4,'Cabinet',plane([0,810,0],[1,0,0],[0,0,1]))
 box('Stick_socket','brass',654,737,936,52,68,4,1,'Cabinet')
 for k in (-1,1):
-    x=k*130
-    box('Brace_mount_'+str(k),'ink',x-20,671,575,40,19,40,3,'Underframe')
-    rod('Brace_screw_'+str(k),'brass',(x,671,597),(x,667,597),5.3,.5,'Underframe')
+    x=k*104
+    box('Brace_mount_'+str(k),'ink',x-20,664,581,40,19,34,3,'Underframe')
+    rod('Brace_screw_'+str(k),'brass',(x,664,597),(x,661,597),5.3,.5,'Underframe')
 # Three stays under the belly. Chord ends stop short of the tail leg plate.
 for i,(a,b) in enumerate([((-624,806),(-579,2490)),((-230,806),(-326,2328)),((276,806),(-49,2480))]):
     x,y=a;u,v=b

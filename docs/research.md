@@ -2,6 +2,16 @@
 
 Use this log to connect a listening observation to its sources, baseline revision, experiment, decision and remaining uncertainty. Keep recordings outside the build. Evidence about the response of one piano does not establish a target level for another.
 
+## 2026-12-22 · Casting, keyboard and pedal revision
+
+The three supplied photographs show an overhead plan, the elevated view across the keyboard and a low treble-side portrait. Starting from `726bf7c`, the first model had an overly broad keybed front and separate-looking stiffeners. Yamaha's [CFX specifications](https://uk.yamaha.com/en/musical-instruments/pianos/products/grand-pianos/cfx-02/specs.html) and [2022 design notes](https://www.yamaha.com/en/news_release/2022/22030201/) informed the envelope, white key finish and ebony grain. The unperforated music desk and omission of all emblems follow the player's preferences. No third-party models, images or textures are bundled.
+
+On the overhead image, the natural keys span pixels 83–509 of the front at 29–557 on row 975. On the elevated image they span 345–1127 of 245–1218 on row 1261. The apparent widths are 80.72% and 80.39%. Each comparison uses a single row to limit perspective bias. The front now steps in from the rim and the modeled keyboard spans 80.45%, up from about 76.3%. The revised sharps have inclined noses and flared feet. The white keys have separate lips and a softer front grain.
+
+[Survey coordinates](../art/cfx/drawing.py) define the bell perimeter, eight graduated ports, a blind seat, and a continuous branching upper frame. The raised edge follows the same curved boundaries through the junctions. The string banks cross on separate levels. Pedal projection fell from 204 to 128 mm. The music rest has a 12 mm crown. The geometry follows the photographs visually. The estimated dimensions, damping layout, materials and hardware do not establish a factory scale or a specific production year.
+
+The [native tests](../art/cfx/CHECKS.md) returned 902 closed solids and 307 fully constrained sketches, with no interferences or unchecked pairs. The width and pitch checks include each of the 88 keys. Both Blender and Apple Model I/O loaded all 570 meshes in the complete USDZ and 485 in the uncovered study. The application and synthesis engine are unchanged.
+
 ## 2026-12-22 · Concert grand visual study
 
 The [CFX specifications](https://usa.yamaha.com/musical-instruments/pianos/products/grand-pianos/cfx-02/specs.html) provided the 1,600 × 2,750 × 1,030 mm case envelope. The [2022 design announcement](https://www.yamaha.com/en/news_release/2022/22030201/) and product photographs informed the swept cheek, treble waist and reflective interior. A solid music desk and blank surfaces follow the requested design. The string scale, rib paths, wall thicknesses, hardware and finish are visual estimates. The study uses original geometry and procedural materials.

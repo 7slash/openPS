@@ -1,6 +1,6 @@
 import json,sys
 from pathlib import Path
-base=Path('target/cfx/piano'+sys.argv[1])
+base=Path('target/cfx2/piano'+sys.argv[1])
 r=json.loads(base.with_suffix('.audit').read_text())
 if isinstance(r,dict):
     print(r.get('error'));sys.exit(1)

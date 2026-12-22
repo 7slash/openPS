@@ -37,17 +37,19 @@ for x,y,nm in layout['legs']:
     box('Lock paddle',(x,y-58,78),(51,30,6),'brass',2.4,'Casters',(-.37,0,0))
     for k in range(4):
         cyl((x-21,y-67+5*k,84.9-1.95*k),(x+21,y-67+5*k,84.9-1.95*k),.72,'bronze','Casters',10)
-for i,x in enumerate([-91,0,91]):
+
+for i,x in enumerate([-69,0,69]):
     objects['Pedal_felt_'+str(i)].hide_render=True
-    box('Pedal mortise',(x,242,80),(47,8,33),'ebony',3.6,'Lyre details')
-    box('Pedal liner',(x,237,80),(38,3,26),'baize',1.2,'Lyre details')
-    spin((x,236,80),(0,-1,0),[(0,12),(5,12),(8,10.5)],'bronze','Lyre details')
-    spin((x,298,122),Z,[(0,12),(6,12),(9,8),(19,7),(21,6),(22,4)],'brass','Lyre details')
-    spin((x,298,553),Z,[(0,4),(5,6),(14,6),(17,9),(30,9)],'brass','Lyre details')
-    cyl((x,298,137),(x,298,145),6.4,'bronze','Lyre details',6,.45)
-for x in [-138,-46,46,138]:
-    cyl((x,245,83),(x,243,83),4.2,'brass','Lyre details',24,.75)
-    cuboid((x,242.9,83),(6,.2,.9),'bronze','Lyre details')
-box('Lyre moulding',(0,294,124),(305,102,6),'ink',2,'Lyre details')
-for x in [-130,130]:
-    for z in [135,568]:box('Post collar',(x,303,z),(45,78,10),'ink',2,'Lyre details')
+    box('Octagonal mortise',(x,258,78),(37,6,28),'ebony',2.9,'Lyre details')
+    box('Pedal liner',(x,253.6,78),(28,3.2,20),'baize',1.4,'Lyre details')
+    spin((x,252,78),(0,-1,0),[(0,9.5),(4,9.5),(7,7.3)],'bronze','Lyre details')
+    spin((x,302,115),Z,[(0,9.7),(6,9.7),(9,7),(19,6),(21,5),(22,4)],'brass','Lyre details')
+    spin((x,302,560),Z,[(0,4),(5,6),(14,6),(17,9),(28,9)],'brass','Lyre details')
+    cyl((x,302,127),(x,302,134),5.75,'bronze','Lyre details',6,.45)
+for x in [-108,-34,34,108]:
+    cyl((x,260,81),(x,258,81),3.5,'brass','Lyre details',24,.6)
+    cuboid((x,257.9,81),(5.2,.2,.8),'bronze','Lyre details')
+box('Lyre moulding',(0,303,116),(246,90,6),'ink',2,'Lyre details')
+for x in [-104,104]:
+    for z in [128,578]:box('Post collar',(x,303,z),(37,68,9),'ink',2,'Lyre details')
+    spin((x,353,97),(0,370,513),[(0,7),(10,7),(15,5)],'brass','Lyre details')
