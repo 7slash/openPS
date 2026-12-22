@@ -25,7 +25,13 @@ impl Damper {
         // Bass heads have longer, heavier felts. The combined contact
         // force at SEATED balances gravity regardless of string count.
         let rank = (note - 21) as f32 / 67.;
-        let mass = 0.016 - 0.008 * rank.min(1.);
+        // Only the part of the head moving with the contact patches
+        // loads the wire modes. Estimate less participating mass as the
+        // long wedges give way to shallow pads on much lighter wires.
+        // Scale stiffness and drag with that mass below, so free fall,
+        // resting compression and the pedal clearance stay the same.
+        let participation = super::curve(note, &[(21, 1.), (55, 1.), (64, 0.19), (88, 0.105)]);
+        let mass = (0.016 - 0.008 * rank.min(1.)) * participation;
         let share = 1. / count as f32;
         let spring = mass * GRAVITY / SEATED;
         Self {

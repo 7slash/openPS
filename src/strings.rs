@@ -1325,7 +1325,12 @@ impl Course {
             bridge: crate::acoustics::Contact::new(note, leverage),
             weights: [angle.cos(), angle.sin()].map(|w| w * leverage),
             undamped: note >= 89,
-            mute: curve(note, &[(21, 18.), (45, 32.), (72, 41.), (88, 44.)]) * DT,
+            // The distributed rubbing loss acts in addition to the
+            // two contact forces. A flatter pad wraps less of each
+            // wire. Taper the loss over the same change of felt.
+            mute: curve(note, &[(21, 18.), (45, 32.), (72, 41.), (88, 44.)])
+                * (1. - 0.43 * ((note as f32 - 55.) / 9.).clamp(0., 1.))
+                * DT,
             full: false,
             quiet_steps: 0,
         }

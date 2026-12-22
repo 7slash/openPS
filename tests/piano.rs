@@ -100,6 +100,33 @@ fn pedal_releases_dampers_without_reviving_old_notes() {
 }
 
 #[test]
+fn short_notes_keep_a_brief_unpedalled_tail_at_the_bench() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        lid: 1.,
+        felt: 1.,
+        room: 0.,
+        ..Default::default()
+    });
+    let ms = RATE / 1000;
+    for note in [60, 61, 62, 64, 67, 69, 72, 74, 79, 84, 88] {
+        piano.silence();
+        piano.note_on(note, 79);
+        let held = play(&mut piano, 100 * ms);
+        piano.note_off_with_velocity(note, 64);
+        let tail = play(&mut piano, 490 * ms);
+        let reference = power(&held[60 * ms..]);
+        let early = power(&tail[100 * ms..140 * ms]) / reference;
+        let late = power(&tail[450 * ms..]) / reference;
+        // Leave some overlap with the next stroke of a run, but keep
+        // detached playing distinct from holding the sustain pedal.
+        assert!((0.04..0.70).contains(&early), "note {note}: {early}");
+        assert!(late < 0.002, "note {note}: {late}");
+    }
+}
+
+#[test]
 fn half_pedal_extends_decay_and_sostenuto_only_catches_held_notes() {
     let decay = |sustain: u8, before: bool, after: bool| {
         let mut p = Piano::new();
