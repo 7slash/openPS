@@ -55,7 +55,7 @@ impl Scale {
         // singing register. Keep the light tenor hammers and taper back
         // to the short contact needed at the top of the scale.
         let singing =
-            ((note as f32 - 60.) / 7.).clamp(0., 1.) * ((84. - note as f32) / 10.).clamp(0., 1.);
+            ((note as f32 - 60.) / 7.).clamp(0., 1.) * ((84. - note as f32) / 8.).clamp(0., 1.);
         let mass_ratio = 1. - 0.19 * middle + 0.115 * singing;
         // The rapid surface response is strongest in the plain wire
         // scale. Fade into the much stiffer, shallower treble hammers.
