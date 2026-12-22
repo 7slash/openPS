@@ -2,6 +2,12 @@
 
 Use this log to connect a listening observation to its sources, baseline revision, experiment, decision and remaining uncertainty. Keep recordings outside the build. Evidence about the response of one piano does not establish a target level for another.
 
+## 2026-12-22 · Concert grand visual study
+
+The [CFX specifications](https://usa.yamaha.com/musical-instruments/pianos/products/grand-pianos/cfx-02/specs.html) provided the 1,600 × 2,750 × 1,030 mm case envelope. The [2022 design announcement](https://www.yamaha.com/en/news_release/2022/22030201/) and product photographs informed the swept cheek, treble waist and reflective interior. A solid music desk and blank surfaces follow the requested design. The string scale, rib paths, wall thicknesses, hardware and finish are visual estimates. The study uses original geometry and procedural materials.
+
+The [model and reproduction notes](../art/cfx/README.md) include the SolidCraft source and the offline studio. The native audit returned zero overlaps and no unchecked pairs. Varying KeybedThickness from 45 to 43 mm moved the lower surface from 615 to 617 mm with the top fixed at 660 mm. Restoring the original drawing returned all 867 closed solids. Blender and Apple Model I/O each loaded 508 meshes from the portable version. This review leaves the published app artwork and acoustic model alone.
+
 ## 2026-12-22 · Live MIDI file playback
 
 The [Standard MIDI Files specification](https://midi.org/standard-midi-files-specification) and [file format notes](https://museinfo.sapp.org/doc/formats/midifile/) informed the track reader, variable-length deltas, tempo map and timecode handling. For file drops and selection, see Apple's [NSDraggingDestination](https://developer.apple.com/documentation/appkit/nsdraggingdestination) and the local macOS SDK headers for NSDragging, NSPasteboard, NSView, NSSavePanel and UTCoreTypes. CTLine.h documents the truncation token used for long filenames. No external MIDI library or music file is bundled.
