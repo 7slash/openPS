@@ -647,7 +647,11 @@ impl Wire {
         }
     }
 
-    fn extension_force(&mut self) -> f32 {
+    // Keep independent accumulators in four-lane vectors until the final
+    // reduction. Inlining the sums here makes LLVM shuffle lane pairs
+    // through the inner loop on Apple silicon.
+    #[inline(never)]
+    fn slope_products(&self) -> ([f32; 4], [[f32; 4]; 4]) {
         // Half the squared slope projected onto cos(k*pi*x/L). The
         // product of two cosines contributes at their sum and difference.
         // Accumulate four lanes independently. For each group the left
@@ -676,6 +680,11 @@ impl Wire {
             }
             prev = x;
         }
+        (square, products)
+    }
+
+    fn extension_force(&mut self) -> f32 {
+        let (square, products) = self.slope_products();
         let mean_square = square.iter().sum::<f32>();
         let mut pairs = products.map(|p| p.iter().sum::<f32>());
         // Sum-index terms for k <= 4 only involve the first three slopes.
@@ -1197,6 +1206,7 @@ pub(super) struct Course {
     mute: f32,
     full: bool,
     quiet_steps: u32,
+    seated_steps: u32,
 }
 
 impl Course {
@@ -1366,6 +1376,7 @@ impl Course {
                 * DT,
             full: false,
             quiet_steps: 0,
+            seated_steps: 0,
         }
     }
 
@@ -1376,6 +1387,7 @@ impl Course {
         self.held = true;
         self.full = true;
         self.quiet_steps = 0;
+        self.seated_steps = 0;
         let u = velocity as f32 / 127.;
         // Leave room above a strong accent for the fastest strokes.
         // Blend continuously across the change in hammer mass.
@@ -1431,6 +1443,7 @@ impl Course {
         self.full = false;
         self.damper.settle(0.);
         self.quiet_steps = 0;
+        self.seated_steps = 0;
     }
 
     // Individual unilateral contacts share the same moving hammer. Estimate
@@ -1564,8 +1577,18 @@ impl Course {
             // distributed loss, leaving a half-pedaled free tail intact.
             if self.damper.can_rest(lift) && load[..self.wires.len()].iter().all(|&x| x > 0.97) {
                 self.quiet_steps += 1;
-                let slowest = if self.full { self.damper.shear } else { 1. };
-                if self.quiet_steps as f32 * self.mute * slowest > 21. {
+                // Pedaling interrupts damping but does not reverse loss
+                // since the last strike. Require another uninterrupted
+                // 150 ms of contact for motion picked up during a lift.
+                // Unstruck wires still use only the current contact.
+                let loss = if self.full {
+                    self.seated_steps = self.seated_steps.saturating_add(1);
+                    self.seated_steps as f32 * self.damper.shear
+                } else {
+                    self.quiet_steps as f32
+                };
+                const FINAL_CONTACT: u32 = (crate::RATE * 150 / 1000) as u32;
+                if self.quiet_steps >= FINAL_CONTACT && loss * self.mute > 21. {
                     self.damp();
                     return idle();
                 }
@@ -1896,6 +1919,32 @@ mod action_tests {
 #[cfg(test)]
 mod tests {
     use crate::{LOW, Piano, RATE};
+
+    #[test]
+    fn pedal_lifts_preserve_prior_damping_but_a_new_strike_resets_it() {
+        let mut keys = super::keyboard();
+        let key = &mut keys[(60 - LOW) as usize];
+        key.press(86, false);
+        key.release(64);
+        for _ in 0..RATE / 2 {
+            key.step([0.; 3], 0., 1.);
+        }
+        let contact = key.seated_steps;
+        assert!(contact > 0 && key.full);
+        for _ in 0..RATE / 4 {
+            key.step([0.; 3], 1., 1.);
+        }
+        assert_eq!(key.seated_steps, contact);
+        assert_eq!(key.quiet_steps, 0);
+        // A lift just before the loss threshold must leave a real tail.
+        key.seated_steps = (21. / (key.mute * key.damper.shear)) as u32;
+        for _ in 0..RATE / 8 {
+            key.step([0.; 3], 0., 1.);
+        }
+        assert!(key.full);
+        key.press(70, false);
+        assert_eq!((key.seated_steps, key.quiet_steps), (0, 0));
+    }
 
     #[test]
     fn tension_follows_energy_and_returns_to_nominal_pitch() {

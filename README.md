@@ -15,8 +15,18 @@ Open **dist/openPS.app** on this Mac. Start with the **A**, **D** and **G** keys
 | Mouse | Click or drag on the 88 keys. The front of a key plays louder. Drag a dial up or right to increase its value. |
 | C / V / Space | Hold soft, sostenuto or sustain. Click a pedal to latch it. Sostenuto captures the keys down at the moment you press it. |
 | R or Record | Start a stereo take. Press again to stop and save. |
-| Escape | Silence all notes and clear the pedals and room tail. |
+| Command-O | Open a MIDI file and start playback. |
+| Return | Pause or resume the loaded file. Replay from the beginning after it ends. |
+| Escape | Stop playback, silence all notes and clear the pedals and room tail. |
 | Command-Q | Quit. |
+
+### Play a MIDI file
+
+Drop a single `.mid` or `.midi` anywhere in the window, or click **Open MIDI**. The keyboard and pedals show the performance as it plays. You can play along, adjust the piano and record the combined sound. Start recording before opening a file to capture the first note.
+
+Drag the timeline to seek. The times show positions in the original file. Use **−** and **+** to change speed from 50% to 150% in steps of 5 percentage points without changing pitch. Click the percentage to return to 100%. **Stop** rewinds and releases the file's keys and pedals. Keys you hold yourself stay down. On resume or seek, the piano strikes keys still held at the new position and restores the pedals. Earlier ringing strings are not reconstructed.
+
+Standard MIDI File formats 0 and 1 are supported. All tracks and channels play the same piano, including any drum parts within A0–C8. Playback follows the file's tempo changes, velocities, sustain, sostenuto and soft pedal. The live controller curve leaves file velocities unchanged. Instrument changes, pitch bend and other expression controls are ignored. Files over 32 MiB, unsupported timing, excessive event counts and files without playable notes show an error. An unsuccessful load leaves the previous performance available.
 
 ### Record a take
 
@@ -115,6 +125,12 @@ An additional opt-in test opens CoreMIDI and runs the actual audio callback. It 
 cargo test --offline --bin openps native_host_callbacks -- --ignored --nocapture
 ```
 
+To check a complete MIDI performance against the audio device's buffer deadlines, supply a local file to the release test. Allow the full playing time. This test also silences the output. It reports late buffers and checks the final key and pedal state.
+
+```sh
+OPENPS_TEST_MIDI="/path/to/performance.mid" cargo test --release --offline --bin openps native_midi_file_playback -- --ignored --nocapture
+```
+
 ### Piano artwork
 
 The [grand piano renderer](examples/portrait.rs) builds the case, strings, plate, keys, dampers, pedals and lid in three dimensions. It ray traces a fixed view for each lid position offline. The app loads each view on first use and projects live key and wire highlights from the paired `.marks` file. The visibility test clips wires behind the case, lid, struts and braces. The audio thread never touches these assets.
@@ -133,5 +149,6 @@ cp target/open.marks macos/grand/open.marks
 - [String and action mechanics](src/strings.rs), [damper contact](src/strings/damper.rs), [pedal linkages](src/pedals.rs) and [the board and room](src/acoustics.rs) are part of the safe Rust library. The library forbids unsafe code. The [input queue](src/input.rs), [controls](src/mac/ui.rs) and [drawing of the instrument](src/mac/grand.rs) are safe Rust too.
 - The four native bindings in [src/mac](src/mac) are the only code that uses unsafe Rust. The standard library does not expose native windows, drawing, MIDI or audio callbacks. Direct interoperation with Apple APIs requires declaring their ABIs, sending typed Objective-C messages and borrowing OS-owned buffers. Each boundary documents its lifetime and layout assumptions. The app bundles no third-party libraries, artwork, fonts or sound assets.
 - [window.rs](src/mac/window.rs) registers an NSView on the main thread. [canvas.rs](src/mac/canvas.rs) lends a drawing context for one call and uses system UI fonts. See Apple's [Objective-C messaging](https://developer.apple.com/documentation/objectivec/objc_msgsend), [Core Graphics](https://developer.apple.com/documentation/coregraphics/cgcontext) and [Core Text](https://developer.apple.com/documentation/coretext/ctlinedraw(_:_:)) documentation.
+- The [file reader](src/mac/player/smf.rs) merges tracks on a worker thread. The [player](src/mac/player.rs) schedules events by rendered frame. The UI prepares seeks and reclaims retired playback state through atomic pointer swaps in [audio.rs](src/mac/audio.rs). File loading, allocation and seeking through past events stay outside the audio callback.
 - [audio.rs](src/mac/audio.rs) installs the [default output Audio Unit](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/CoreAudioOverview/SystemAudioUnits/SystemAudioUnits.html), validates the stereo buffer and grants one callback access to its owned engine. [midi.rs](src/mac/midi.rs) receives [CoreMIDI event lists](https://developer.apple.com/documentation/coremidi/midieventlist) with a capture-free [Apple block](https://clang.llvm.org/docs/Block-ABI-Apple.html). The bounded input queue avoids waiting or allocating in either callback. Overflow triggers an all-sound-off reset.
 - [bundle.rs](examples/bundle.rs) generates the icon and follows the [macOS bundle layout](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle). All files in dist and target are generated locally.

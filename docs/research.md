@@ -2,6 +2,22 @@
 
 Use this log to connect a listening observation to its sources, baseline revision, experiment, decision and remaining uncertainty. Keep recordings outside the build. Evidence about the response of one piano does not establish a target level for another.
 
+## 2026-12-22 · Live MIDI file playback
+
+The [Standard MIDI Files specification](https://midi.org/standard-midi-files-specification) and [file format notes](https://museinfo.sapp.org/doc/formats/midifile/) informed the track reader, variable-length deltas, tempo map and timecode handling. For file drops and selection, see Apple's [NSDraggingDestination](https://developer.apple.com/documentation/appkit/nsdraggingdestination) and the local macOS SDK headers for NSDragging, NSPasteboard, NSView, NSSavePanel and UTCoreTypes. CTLine.h documents the truncation token used for long filenames. No external MIDI library or music file is bundled.
+
+Starting from `8d1e472`, the test performance was the local `Pirates.mid` reconstruction. An offscreen AppKit test passed its file URL through a separate pasteboard and invoked the view's drag methods. At 2.955 seconds, the keyboard showed MIDI notes 38, 50, 53, 57 and 62 with sustain. The complete offline run reached 19 simultaneous held keys, produced finite output and cleared the keys and pedals. This checks the native destination with a test sender. It does not exercise dragging with Finder.
+
+The first full silent Core Audio run missed deadlines during the bass passage near 0:55. Sampling the release executable on the M1 Pro and inspecting its generated instructions showed that the wire extension loop was shuffling pairs of floats. Separating four-lane slope products from their final sums let the compiler use four-wide arithmetic across the loop. The equations and summation order stayed the same.
+
+For a repeatable stress sequence, seek to 48, 51, 54, 57, 60, 63, 66 and 115 seconds in order and render 282 blocks of 512 frames from each point. Use Player, open lid, hardest felt and Room at zero. A rolling checksum over the stereo float bits matched at all eight checkpoints. In the 54-second excerpt, average block time fell from 10.02 to 9.21 ms against a 10.67 ms budget. Separate trials of skipping unused axial products, combining the two damper projections and aligning mode storage yielded little further improvement and were left out. Timing varies with the build, CPU and concurrent work.
+
+With this change alone, a complete silent run still exceeded the deadline on 189 of 12,362 buffers. Each lift of the pedal restarted the full damping interval on every previously struck key. Frequent pedal changes could keep dozens of old strikes in the expensive full simulation. The revised [damper retirement rule](model.md#what-the-solver-computes) counts only fully seated contact since the last strike and requires a continuous 150 ms final contact. A trial without that final interval changed more of the signal.
+
+To compare repeated pedaling, the second test used 282 blocks each at 2, 16, 24, 34, 42, 48, 51, 54, 57, 60, 63, 66, 80, 92, 100, 115, 118 and 121 seconds without resetting the piano between jumps. The 54-second excerpt fell from 9.62 to 5.61 ms per buffer. The RMS difference across these 18 excerpts was −56.76 dBFS, 38.26 dB below the original performance. This measures a change in the simulated tails. It does not establish inaudibility or accuracy against a real piano. The checksums above refer only to the arithmetic optimization.
+
+The final [silent Core Audio test](../README.md#build-and-test) played the entire 131.840 s file in 131.902 s of wall time, including the polling interval. All 12,363 callbacks met their deadlines. The slowest took 10.227 ms. The test checked that all keys and pedals were released at the end. Output was silenced after synthesis and before returning to the audio device. This is one run on the development Mac at 100% speed.
+
 ## Earlier investigations
 
 - [Simulation audit](audit.md) and [physical references](model.md#physical-references) cover hammer contact, the bridge, unisons, axial motion and radiation. The [solver description](model.md#what-the-solver-computes) links the model to further reading.

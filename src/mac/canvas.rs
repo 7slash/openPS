@@ -70,6 +70,7 @@ unsafe extern "C" {
     fn CTFontCreateUIFontForLanguage(kind: u32, size: f64, language: Ref) -> Ref;
     fn CTLineCreateWithAttributedString(string: Ref) -> Ref;
     fn CTLineGetTypographicBounds(line: Ref, a: Ctx, d: Ctx, l: Ctx) -> f64;
+    fn CTLineCreateTruncatedLine(line: Ref, width: f64, kind: u32, token: Ref) -> Ref;
     fn CTLineDraw(line: Ref, c: Ctx);
 }
 
@@ -127,6 +128,7 @@ pub enum Font {
     Bold,
 }
 pub enum Align {
+    Fit(f64),
     Left,
     Center,
     Right,
@@ -231,6 +233,10 @@ impl Canvas {
             CGContextStrokePath(self.0);
         }
     }
+    pub fn text_fit(&self, value: &str, at: Point, width: f64, size: f64, color: u32) {
+        let label: String = value.chars().filter(|ch| !ch.is_control()).collect();
+        self.text(&label, at, size, Font::Normal, Align::Fit(width), color);
+    }
     // y is the baseline. System font roles require no font files in the bundle.
     pub fn text(&self, value: &str, at: Point, size: f64, font: Font, align: Align, color: u32) {
         let (x, y) = at;
@@ -265,8 +271,29 @@ impl Canvas {
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
             );
+            let mut line = line;
+            if let Align::Fit(limit) = align
+                && width > limit
+            {
+                let dots = "…";
+                let token = CFStringCreateWithBytes(
+                    null(),
+                    dots.as_ptr(),
+                    dots.len() as isize,
+                    0x08000100,
+                    0,
+                );
+                let label = CFAttributedStringCreate(null(), token, attrs);
+                let ellipsis = CTLineCreateWithAttributedString(label);
+                // kCTLineTruncationMiddle preserves the filename extension.
+                let short = CTLineCreateTruncatedLine(line, limit, 2, ellipsis);
+                for item in [ellipsis, label, token, line] {
+                    CFRelease(item);
+                }
+                line = short;
+            }
             let offset = match align {
-                Align::Left => 0.,
+                Align::Left | Align::Fit(_) => 0.,
                 Align::Center => width * 0.5,
                 Align::Right => width,
             };
@@ -275,9 +302,12 @@ impl Canvas {
             CGContextScaleCTM(c, 1., -1.);
             CGContextSetTextMatrix(c, Transform(1., 0., 0., 1., 0., 0.));
             CGContextSetTextPosition(c, 0., 0.);
-            CTLineDraw(line, c);
+            if !line.is_null() {
+                CTLineDraw(line, c);
+                CFRelease(line);
+            }
             CGContextRestoreGState(c);
-            for item in [line, text, attrs, ink, font, string] {
+            for item in [text, attrs, ink, font, string] {
                 CFRelease(item);
             }
         }

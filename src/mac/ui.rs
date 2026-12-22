@@ -46,7 +46,7 @@ struct Layout {
 }
 impl Layout {
     fn new(width: f64, height: f64) -> Self {
-        let scale = (width / 1140.).min(height / 690.);
+        let scale = (width / 1140.).min(height / 745.);
         Self {
             scale,
             w: width / scale,
@@ -54,13 +54,22 @@ impl Layout {
         }
     }
     fn cy(self) -> f64 {
-        (self.h - 174.) / 2.
+        (self.h - 229.) / 2.
     }
     fn keyboard(self) -> f64 {
         self.h - 171.
     }
     fn strip(self) -> f64 {
         self.keyboard() - 38.
+    }
+    fn rail(self) -> f64 {
+        self.strip() - 64.
+    }
+    fn play(self) -> f64 {
+        self.w * 0.35
+    }
+    fn timeline(self) -> (f64, f64) {
+        (self.play() + 134., self.w - 245.)
     }
     fn dial(self, i: usize) -> (f64, f64) {
         (self.w - 209., self.cy() - 101. + i as f64 * 101.)
@@ -105,6 +114,7 @@ enum Drag {
     None,
     Keys,
     Volume,
+    Seek(u32),
     Curve(f64, i8),
     Dial(usize, f64, f64),
 }
@@ -144,15 +154,19 @@ pub struct Ui {
     meter: f64,
     help: bool,
     recorder: Recorder,
+    player: super::player::Controller,
+    hover: bool,
 }
 
 impl Ui {
-    pub fn new(recorder: Recorder) -> Self {
+    pub fn new(recorder: Recorder, player: super::player::Controller) -> Self {
         Self {
             recorder,
+            player,
+            hover: false,
             devices: Some(0),
             settings: super::play_settings(),
-            layout: Layout::new(1140., 690.),
+            layout: Layout::new(1140., 745.),
             base: 60,
             velocity: VELOCITY,
             curve: 0,
@@ -189,13 +203,25 @@ impl Ui {
                 let scale = self.layout.scale;
                 canvas.group([scale, 0., 0., scale, 0., 0.], || self.draw(canvas));
             }
+            Event::Midi(path) => {
+                self.help = false;
+                self.up();
+                self.player.load(path);
+                window::redraw();
+            }
+            Event::HoverMidi(hover) => {
+                self.hover = hover;
+                window::redraw();
+            }
             Event::Tick => {
+                let advance = self.player.tick();
                 let peak = f32::from_bits(super::PEAK.swap(0, Relaxed)) as f64;
                 let meter = peak.sqrt().max(self.meter * 0.87);
                 let held = std::array::from_fn(|i| input::held(i as u8 + LOW));
                 let pedals = PEDALS.map(|(cc, _, _)| input::pedal_value(cc));
                 let last = input::last_strike();
                 if self.recorder.tick()
+                    || advance
                     || held != self.held
                     || pedals != self.pedals
                     || last != self.last
@@ -210,7 +236,12 @@ impl Ui {
             }
             Event::Down(x, y) => self.down(x / s, y / s),
             Event::Drag(x, y) => self.motion(x / s, y / s),
-            Event::Up(_x, _y) => self.up(),
+            Event::Up(x, _y) => {
+                if matches!(self.drag, Drag::Seek(_)) {
+                    self.player.seek(self.seek_position(x / s));
+                }
+                self.up();
+            }
             Event::Key(code, down) => self.key(code, down),
             Event::Blur => self.blur(),
             Event::Quit => self.recorder.finish(),
@@ -247,6 +278,7 @@ impl Ui {
     fn panic(&mut self) {
         self.latches = [false; 3];
         self.blur();
+        self.player.stop();
         input::panic_off();
     }
     fn pedal(&self, i: usize) {
@@ -300,6 +332,7 @@ impl Ui {
             match code {
                 6 | 123 => self.octave(-1),
                 7 | 124 => self.octave(1),
+                36 | 76 => self.player.toggle(),
                 RECORD_KEY => self.recorder.toggle(),
                 125 => self.velocity = self.velocity.saturating_sub(5).max(1),
                 126 => self.velocity = (self.velocity + 5).min(127),
@@ -333,6 +366,10 @@ impl Ui {
                 self.drag = Drag::Volume;
                 self.motion(x, y);
             }
+            return;
+        }
+        if (y - l.rail()).abs() <= 21. {
+            self.player_down(x);
             return;
         }
         if y >= l.keyboard() {
@@ -411,6 +448,7 @@ impl Ui {
                     }
                 }
             }
+            Drag::Seek(_) => self.drag = Drag::Seek(self.seek_position(x)),
             Drag::Volume => {
                 self.settings.volume = ((x - self.layout.w + 262.) / 119.).clamp(0., 1.) as f32
             }
@@ -441,8 +479,8 @@ impl Ui {
         self.draw_curve(c);
         let mx = w - 464.;
         let (status, color) = match self.devices {
-            None => ("MIDI unavailable".into(), 0xe89077),
-            Some(0) => ("No MIDI input".into(), 0x777e80),
+            None => ("CoreMIDI offline".into(), 0xe89077),
+            Some(0) => ("No controller".into(), 0x777e80),
             Some(n) => (format!("MIDI  ·  {n} connected"), 0x8fd5a1),
         };
         c.circle(mx, 33., 3.3, color);
@@ -486,7 +524,7 @@ impl Ui {
         super::grand::draw(
             c,
             (w / 2. + 4., cy - 6.),
-            ((w - 580.) / 460.).min((h - 313.) / 380.),
+            ((w - 580.) / 460.).min((h - 368.) / 380.),
             self.settings.lid,
             &self.held,
         );
@@ -560,6 +598,7 @@ impl Ui {
             };
             c.text(&info, (x + 60., y + 20.), 14., Normal, Left, GOLD);
         }
+        self.draw_player(c);
         let y = l.strip();
         c.rect(0., y - 36., w, 36. + h - y, BAR);
         c.rect(0., y - 36., w, 1., EDGE);
@@ -619,6 +658,152 @@ impl Ui {
         if self.help {
             self.guide(c);
         }
+    }
+
+    fn seek_position(&self, x: f64) -> u32 {
+        let (left, right) = self.layout.timeline();
+        let ratio = ((x - left) / (right - left)).clamp(0., 1.);
+        (ratio * f64::from(self.player.end())).round() as u32
+    }
+    fn player_down(&mut self, x: f64) {
+        let l = self.layout;
+        let (left, right) = l.timeline();
+        if (36.0..l.play() - 25.).contains(&x) {
+            window::choose_midi();
+        } else if (x - l.play()).abs() < 21. {
+            self.player.toggle();
+        } else if (x - l.play() - 43.).abs() < 20. {
+            self.player.stop();
+        } else if (left - 9. ..=right + 9.).contains(&x) && self.player.end() > 0 {
+            self.drag = Drag::Seek(self.seek_position(x));
+        } else if (l.w - 163. ..l.w - 38.).contains(&x) {
+            let delta = if x < l.w - 130. {
+                -5
+            } else if x > l.w - 71. {
+                5
+            } else {
+                0
+            };
+            self.player.speed_by(delta);
+        }
+    }
+    fn draw_player(&self, c: &Canvas) {
+        let l = self.layout;
+        let (x, y) = (l.play(), l.rail());
+        let p = &self.player;
+        let active = p.end() > 0;
+        let ink = if active { WHITE } else { 0x707677 };
+        let progress = match self.drag {
+            Drag::Seek(f) => f,
+            _ => p.frame,
+        };
+        let time = |frames: u32| {
+            let seconds = frames / openps::RATE as u32;
+            format!("{}:{:02}", seconds / 60, seconds % 60)
+        };
+        c.rect(
+            0.,
+            y - 27.,
+            l.w,
+            55.,
+            if self.hover { 0x3b3327 } else { 0x202324 },
+        );
+        c.rect(0., y - 27., l.w, 1., if self.hover { GOLD } else { EDGE });
+        c.round(39., y - 15., 116., 30., 6., 0x534735);
+        c.round(40., y - 14., 114., 28., 5., 0x322e27);
+        // File icon, with a folded top corner and two staff lines.
+        c.line(
+            &[
+                (53., y - 7.),
+                (60., y - 7.),
+                (65., y - 2.),
+                (65., y + 7.),
+                (53., y + 7.),
+                (53., y - 7.),
+            ],
+            1.3,
+            GOLD,
+        );
+        c.line(&[(60., y - 7.), (60., y - 2.), (65., y - 2.)], 1.1, GOLD);
+        for dy in [1., 4.] {
+            c.rect(56., y + dy, 6., 1., GOLD);
+        }
+        c.text("Open MIDI", (75., y + 5.), 14., Bold, Left, GOLD);
+        let (title, color) = if self.hover {
+            ("Release to play", GOLD)
+        } else if p.loading() {
+            ("Loading MIDI…", DIM)
+        } else if let Some(error) = p.error {
+            (error, RED)
+        } else if active {
+            (p.title.as_str(), WHITE)
+        } else {
+            ("Drop a MIDI file here", DIM)
+        };
+        c.text_fit(title, (171., y + 5.), x - 205., 14., color);
+        let fill = if active { GOLD } else { EDGE };
+        c.circle(x, y, 17., fill);
+        if p.playing {
+            for dx in [-5., 2.] {
+                c.rect(x + dx, y - 6., 3., 12., BAR);
+            }
+        } else {
+            c.poly(
+                &[(x - 4., y - 7.), (x + 7., y), (x - 4., y + 7.)],
+                if active { BAR } else { ink },
+            );
+        }
+        c.round(x + 37., y - 6., 12., 12., 2., ink);
+        let (left, right) = l.timeline();
+        c.text(
+            &time(progress),
+            (left - 16., y + 5.),
+            14.,
+            Normal,
+            Right,
+            if active { GOLD } else { ink },
+        );
+        c.text(
+            &time(p.end()),
+            (right + 16., y + 5.),
+            14.,
+            Normal,
+            Left,
+            if active { DIM } else { ink },
+        );
+        c.round(left, y - 2., right - left, 4., 2., 0x4a4f50);
+        if active {
+            let head = left + (right - left) * f64::from(progress) / f64::from(p.end());
+            c.rect(left, y - 2., head - left, 4., GOLD);
+            c.circle(
+                head,
+                y,
+                if matches!(self.drag, Drag::Seek(_)) {
+                    7.
+                } else {
+                    5.
+                },
+                WHITE,
+            );
+        }
+        let sx = l.w - 101.;
+        c.round(sx - 62., y - 15., 124., 30., 6., 0x404445);
+        c.round(sx - 61., y - 14., 122., 28., 5., 0x26292a);
+        for dx in [-30., 30.] {
+            c.rect(sx + dx, y - 10., 1., 20., 0x414546);
+        }
+        for dx in [-46., 46.] {
+            c.rect(sx + dx - 5., y - 0.75, 10., 1.5, DIM);
+        }
+        c.rect(sx + 45.25, y - 5., 1.5, 10., DIM);
+        c.text(
+            &format!("{}%", p.speed()),
+            (sx, y + 5.),
+            14.,
+            Normal,
+            Center,
+            if p.speed() == 100 { WHITE } else { GOLD },
+        );
     }
 
     fn draw_recorder(&self, c: &Canvas) {
@@ -831,12 +1016,20 @@ impl Ui {
                 "R / Record",
                 "Save a stereo WAV in Music/openPS. Click to reveal.",
             ),
-            ("Esc", "Silence all strings, pedals and room reflections."),
+            (
+                "Open MIDI · ⌘O",
+                "Drop a file to play. Return pauses or resumes.",
+            ),
+            (
+                "MIDI playback",
+                "Drag to seek. Click the speed to reset it.",
+            ),
+            ("Esc", "Stop playback and silence the piano."),
         ]
         .iter()
         .enumerate()
         {
-            let base = y + 77. + i as f64 * 26.;
+            let base = y + 73. + i as f64 * 22.;
             c.text(label, (x + 30., base), 14., Bold, Left, GOLD);
             c.text(detail, (x + 175., base), 14., Normal, Left, WHITE);
         }
@@ -929,12 +1122,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dropped_file_drives_keyboard_and_recorder_and_survives_invalid_replacement() {
+        use std::time::{Duration, Instant};
+        let _host = input::TEST_HOST.lock().unwrap();
+        let dir = super::super::recording::test_folder("drop");
+        let path = dir.join("piano.mid");
+        let data = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x10\x00\x90\x3c\x60\x00\xb0\x40\x7f\x60\x80\x3c\x40\x00\xff\x2f\x00";
+        std::fs::write(&path, data).unwrap();
+        let (recorder, mut tap) = Recorder::new(Some(dir.clone()));
+        let (controller, mut player) = super::super::player::pair();
+        let mut ui = Ui::new(recorder, controller);
+        let mut piano = openps::Piano::new();
+        super::super::set(ui.settings);
+        let mut advance = |ui: &mut Ui| {
+            super::super::render(&mut piano, &mut player, &mut tap, &mut [[0.; 2]; 512]);
+            ui.handle(Event::Tick);
+        };
+        let drop_file = |ui: &mut Ui| {
+            ui.handle(Event::Midi(path.clone()));
+            let start = Instant::now();
+            while ui.player.loading() {
+                assert!(start.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(1));
+                ui.handle(Event::Tick);
+            }
+        };
+        ui.recorder.toggle();
+        drop_file(&mut ui);
+        assert!(ui.player.playing);
+        assert_eq!(ui.player.end(), 24000);
+        advance(&mut ui);
+        assert!(ui.held[(60 - LOW) as usize] && ui.pedals[2] == 127);
+        std::fs::write(&path, b"bad").unwrap();
+        drop_file(&mut ui);
+        assert!(ui.player.error.is_some() && ui.player.playing);
+        assert_eq!(ui.player.end(), 24000);
+        ui.handle(Event::Key(36, true));
+        advance(&mut ui);
+        assert!(!ui.player.playing && !ui.held[(60 - LOW) as usize] && ui.pedals[2] == 0);
+        for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.)] {
+            let l = Layout::new(width, height);
+            ui.layout = l;
+            let y = l.rail() * l.scale;
+            let (a, b) = l.timeline();
+            ui.handle(Event::Down(a * l.scale, y));
+            ui.handle(Event::Drag(b * l.scale, y));
+            ui.handle(Event::Up((a + b) * 0.5 * l.scale, y));
+            assert_eq!(ui.player.frame, 12000);
+            ui.handle(Event::Down(l.play() * l.scale, y));
+            advance(&mut ui);
+            assert!(ui.player.playing && ui.held[(60 - LOW) as usize]);
+            ui.handle(Event::Down((l.play() + 43.) * l.scale, y));
+            advance(&mut ui);
+            assert_eq!(ui.player.frame, 0);
+            assert!(!ui.player.playing && ui.pedals[2] == 0);
+        }
+        ui.handle(Event::Quit);
+        let wav = std::fs::read(ui.recorder.location().unwrap()).unwrap();
+        assert!(wav[68..].iter().any(|&b| b != 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn recording_shortcut_click_and_quit_share_one_transport_at_every_size() {
         assert!(!CODES.contains(&RECORD_KEY) && !PEDAL_CODES.contains(&RECORD_KEY));
         let dir = super::super::recording::test_folder("controls");
         let (recorder, mut tap) = Recorder::new(Some(dir.clone()));
-        let mut ui = Ui::new(recorder);
-        for (i, (width, height)) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)]
+        let mut ui = Ui::new(recorder, super::super::player::pair().0);
+        for (i, (width, height)) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)]
             .into_iter()
             .enumerate()
         {
@@ -966,8 +1221,8 @@ mod tests {
     #[test]
     fn position_buttons_keep_the_lid_setting_at_every_size() {
         let _host = input::TEST_HOST.lock().unwrap();
-        for (width, height) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)] {
-            let mut ui = Ui::new(Recorder::new(None).0);
+        for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
+            let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
             ui.layout = Layout::new(width, height);
             let l = ui.layout;
             assert!(l.pickup() + 34. < l.strip() - 36.);
@@ -983,7 +1238,7 @@ mod tests {
 
     #[test]
     fn all_keys_have_distinct_click_targets_at_each_size() {
-        for (width, height) in [(880., 540.), (1140., 690.), (1600., 900.), (1000., 890.)] {
+        for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
             let l = Layout::new(width, height);
             for (n, x, w, h) in l.keys() {
                 let hit = l.hit(x + w / 2., l.keyboard() + h - 4.);

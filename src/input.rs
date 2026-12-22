@@ -4,7 +4,7 @@
 
 use openps::{HIGH, LOW, Piano};
 use std::sync::atomic::{
-    AtomicBool, AtomicI8, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::*,
+    AtomicBool, AtomicI8, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::*,
 };
 
 // A message is [source bit, command, note/controller, value]. Zero represents
@@ -12,6 +12,7 @@ use std::sync::atomic::{
 const KEY: u8 = 1;
 const MOUSE: u8 = 2;
 const MIDI: u8 = 4;
+const FILE: u8 = 8;
 const NOTE_OFF: u8 = 0x80;
 const NOTE: u8 = 0x90;
 const CC: u8 = 0xb0;
@@ -103,14 +104,14 @@ impl Queue {
 // Only audio writes these snapshots. The view reads each independently.
 struct Holds {
     notes: [AtomicU8; 128],
-    pedals: [AtomicU16; 4], // CC64..67, one byte each for UI and MIDI
+    pedals: [AtomicU32; 4], // CC64..67, UI, external MIDI, file
 }
 
 impl Holds {
     const fn new() -> Self {
         Self {
             notes: [const { AtomicU8::new(0) }; 128],
-            pedals: [const { AtomicU16::new(0) }; 4],
+            pedals: [const { AtomicU32::new(0) }; 4],
         }
     }
 
@@ -128,9 +129,13 @@ impl Holds {
     fn pedal(&self, source: u8, cc: u8, value: u8, piano: &mut Piano) {
         let pedal = &self.pedals[(cc - 64) as usize];
         let mut values = pedal.load(Relaxed).to_ne_bytes();
-        values[usize::from(source == MIDI)] = value;
-        pedal.store(u16::from_ne_bytes(values), Relaxed);
-        piano.pedal(cc, values[0].max(values[1]));
+        values[match source {
+            MIDI => 1,
+            FILE => 2,
+            _ => 0,
+        }] = value;
+        pedal.store(u32::from_ne_bytes(values), Relaxed);
+        piano.pedal(cc, values[0].max(values[1]).max(values[2]));
     }
 
     fn apply(&self, [source, command, number, value]: [u8; 4], piano: &mut Piano) {
@@ -241,15 +246,31 @@ pub fn pedal_value(cc: u8) -> u8 {
     let Some(value) = HOLDS.pedals.get(cc.wrapping_sub(64) as usize) else {
         return 0;
     };
-    let [ui, midi] = value.load(Relaxed).to_ne_bytes();
-    ui.max(midi)
+    let [ui, midi, file, _] = value.load(Relaxed).to_ne_bytes();
+    ui.max(midi).max(file)
+}
+
+// File velocities are already part of the performance. Bypass the
+// external keyboard curve and keep the live MIDI meter independent.
+pub fn file([cmd, n, v]: [u8; 3], piano: &mut Piano) {
+    HOLDS.apply([FILE, cmd, n, v], piano);
+}
+pub fn release_file(piano: &mut Piano) {
+    file([CC, 123, 0], piano);
+    file([CC, 121, 0], piano);
 }
 
 // Live MIDI timestamps refer to the interval just captured. Play that
 // interval in the next render block. Never move backwards on a delayed
 // packet or a timestamp-free UI event, preserving pedal edge ordering.
-pub fn render(piano: &mut Piano, buffer: &mut [[f32; 2]], now: u64, frames_per_tick: f64) {
-    render_from(&QUEUE, &HOLDS, piano, buffer, now, frames_per_tick);
+pub fn render(
+    piano: &mut Piano,
+    buffer: &mut [[f32; 2]],
+    now: u64,
+    frames_per_tick: f64,
+    span: impl FnMut(&mut Piano, &mut [[f32; 2]]),
+) {
+    render_from(&QUEUE, &HOLDS, piano, buffer, now, frames_per_tick, span);
 }
 
 fn render_from(
@@ -259,6 +280,7 @@ fn render_from(
     buffer: &mut [[f32; 2]],
     now: u64,
     frames_per_tick: f64,
+    mut span: impl FnMut(&mut Piano, &mut [[f32; 2]]),
 ) {
     let mut cursor = 0;
     queue.drain(|message, stamp| {
@@ -266,13 +288,13 @@ fn render_from(
             let age = (now.saturating_sub(stamp) as f64 * frames_per_tick).round() as usize;
             let frame = buffer.len().saturating_sub(age.max(1));
             if frame > cursor {
-                piano.render(&mut buffer[cursor..frame]);
+                span(piano, &mut buffer[cursor..frame]);
                 cursor = frame;
             }
         }
         holds.apply(message, piano);
     });
-    piano.render(&mut buffer[cursor..]);
+    span(piano, &mut buffer[cursor..]);
 }
 
 #[cfg(test)]
@@ -291,7 +313,15 @@ mod tests {
         queue.push_at([MIDI, NOTE, 65, 110], 170);
         queue.push_at([MIDI, NOTE_OFF, 60, 90], 169);
         let mut actual = [[0.; 2]; 800];
-        render_from(&queue, &holds, &mut Piano::new(), &mut actual, 450, 2.);
+        render_from(
+            &queue,
+            &holds,
+            &mut Piano::new(),
+            &mut actual,
+            450,
+            2.,
+            Piano::render,
+        );
         let mut expected = [[0.; 2]; 800];
         let mut p = Piano::new();
         p.note_on(60, 90);

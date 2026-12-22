@@ -6,6 +6,7 @@
 use super::canvas::Canvas;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::path::PathBuf;
 use std::ptr::null_mut;
 
 pub enum Event<'a> {
@@ -19,6 +20,8 @@ pub enum Event<'a> {
     Drag(f64, f64),
     Up(f64, f64),
     Key(u16, bool),
+    Midi(PathBuf),
+    HoverMidi(bool),
     Blur,
     Tick,
     Quit,
@@ -27,6 +30,7 @@ pub enum Event<'a> {
 type Handler = Box<dyn FnMut(Event)>;
 thread_local! {
     static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
+    static CHOOSE: Cell<bool> = const { Cell::new(false) };
     static DIRTY: Cell<bool> = const { Cell::new(true) };
 }
 
@@ -81,6 +85,11 @@ struct Rect {
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
     static NSAppearanceNameDarkAqua: Id;
+    static NSPasteboardTypeFileURL: Id;
+}
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {
+    static UTTypeMIDI: Id;
 }
 
 #[link(name = "objc")]
@@ -146,6 +155,91 @@ pub fn reveal(path: &std::path::Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn midi_path(url: Id) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: Called with a borrowed NSURL from NSOpenPanel or the pasteboard.
+    // Copy the representation before the current autorelease pool drains.
+    unsafe {
+        if send!(url, c"isFileURL", Bool) == NO {
+            return None;
+        }
+        let bytes = send!(url, c"fileSystemRepresentation", *const c_char);
+        if bytes.is_null() {
+            return None;
+        }
+        let path = PathBuf::from(std::ffi::OsStr::from_bytes(
+            CStr::from_ptr(bytes).to_bytes(),
+        ));
+        let ext = path.extension()?;
+        (ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi")).then_some(path)
+    }
+}
+
+fn dragged_file(sender: Id) -> Option<PathBuf> {
+    // SAFETY: AppKit provides NSDraggingInfo for the duration of each
+    // callback. Request NSURL objects and accept exactly one local file.
+    unsafe {
+        let board = send!(sender, c"draggingPasteboard", Id);
+        let classes = send!(class(c"NSArray"), c"arrayWithObject:", Id, Id => class(c"NSURL"));
+        let urls = send!(board, c"readObjectsForClasses:options:", Id, Id => classes, Id => NIL);
+        if send!(urls, c"count", usize) != 1 {
+            return None;
+        }
+        midi_path(send!(urls, c"firstObject", Id))
+    }
+}
+unsafe extern "C" fn entered(view: Id, _: Id, sender: Id) -> usize {
+    // SAFETY: NSDraggingInfo supplies an NSUInteger mask. Copy is bit 0.
+    let copy = unsafe { send!(sender, c"draggingSourceOperationMask", usize) } & 1;
+    let accept = copy != 0 && dragged_file(sender).is_some();
+    dispatch(Event::HoverMidi(accept));
+    // SAFETY: AppKit owns the destination view throughout the drag.
+    unsafe {
+        send!(view, c"setNeedsDisplay:", (), Bool => YES);
+    }
+    usize::from(accept)
+}
+extern "C" fn exited(_: Id, _: Id, _: Id) {
+    dispatch(Event::HoverMidi(false));
+    redraw();
+}
+extern "C" fn prepare(_: Id, _: Id, sender: Id) -> Bool {
+    if dragged_file(sender).is_some() {
+        YES
+    } else {
+        NO
+    }
+}
+extern "C" fn dropped(_: Id, _: Id, sender: Id) -> Bool {
+    dispatch(Event::HoverMidi(false));
+    redraw();
+    let Some(path) = dragged_file(sender) else {
+        return NO;
+    };
+    dispatch(Event::Midi(path));
+    YES
+}
+
+// Don't enter a nested run loop while dispatch holds the Rust UI borrow.
+pub fn choose_midi() {
+    CHOOSE.set(true);
+}
+extern "C" fn open_midi(_: Id, _: Id, _: Id) {
+    // SAFETY: Main thread. Both objects are autoreleased. NSModalResponseOK
+    // is NSInteger 1. The panel's default selection is one file.
+    unsafe {
+        let panel = send!(class(c"NSOpenPanel"), c"openPanel", Id);
+        let types = send!(class(c"NSArray"), c"arrayWithObject:", Id, Id => UTTypeMIDI);
+        send!(panel, c"setAllowedContentTypes:", (), Id => types);
+        if send!(panel, c"runModal", isize) == 1
+            && let Some(path) = midi_path(send!(panel, c"URL", Id))
+        {
+            dispatch(Event::Midi(path));
+            redraw();
+        }
+    }
 }
 
 extern "C" fn yes(_: Id, _: Id) -> Bool {
@@ -244,6 +338,9 @@ extern "C" fn terminate(_: Id, _: Id, _: Id) {
 
 unsafe extern "C" fn tick(view: Id, _: Id, _: Id) {
     dispatch(Event::Tick);
+    if CHOOSE.replace(false) {
+        open_midi(view, NIL, NIL);
+    }
     if DIRTY.replace(false) {
         // SAFETY: NSTimer strongly retains this NSView until invalidation.
         unsafe { send!(view, c"setNeedsDisplay:", (), Bool => YES) };
@@ -264,6 +361,11 @@ fn view_class() -> Result<Id, String> {
             c"c@:"
         };
         let action = c"v@:@";
+        let drag_result = if cfg!(target_arch = "aarch64") {
+            c"B@:@"
+        } else {
+            c"c@:@"
+        };
         for (name, method, encoding) in [
             (c"isFlipped", yes as *const c_void, boolean),
             (c"acceptsFirstResponder", yes as _, boolean),
@@ -272,6 +374,11 @@ fn view_class() -> Result<Id, String> {
                 draw as _,
                 c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}",
             ),
+            (c"draggingEntered:", entered as _, c"Q@:@"),
+            (c"draggingExited:", exited as _, action),
+            (c"prepareForDragOperation:", prepare as _, drag_result),
+            (c"performDragOperation:", dropped as _, drag_result),
+            (c"openMidi:", open_midi as _, action),
             (c"mouseDown:", mouse as _, action),
             (c"mouseDragged:", mouse as _, action),
             (c"mouseUp:", mouse as _, action),
@@ -294,7 +401,7 @@ fn view_class() -> Result<Id, String> {
     }
 }
 
-unsafe fn menu(app: Id, window: Id) {
+unsafe fn menu(app: Id, window: Id, view: Id) {
     // SAFETY: The application retains the menu, and each menu retains its
     // items. Standard responder-chain actions let AppKit handle shortcuts.
     unsafe {
@@ -304,6 +411,7 @@ unsafe fn menu(app: Id, window: Id) {
         send!(bar, c"addItem:", (), Id => item);
         send!(item, c"setSubmenu:", (), Id => menu);
         for (title, target, action, key) in [
+            (c"Open MIDI…", view, c"openMidi:", c"o"),
             (c"Hide openPS", app, c"hide:", c"h"),
             (c"Minimize", window, c"performMiniaturize:", c"m"),
             (c"Close Window", window, c"performClose:", c"w"),
@@ -357,7 +465,7 @@ unsafe fn show(app: Id, view: Id, frame: Rect) -> Result<(), String> {
         if window.is_null() {
             return Err("Could not create piano window".into());
         }
-        menu(app, window);
+        menu(app, window, view);
         send!(window, c"setReleasedWhenClosed:", (), Bool => NO);
         send!(window, c"setTitle:", (), Id => string(c"openPS"));
         let appearance =
@@ -400,15 +508,18 @@ pub fn run(handler: impl FnMut(Event) + 'static, background: bool) -> Result<(),
             origin: Point { x: 0., y: 0. },
             size: Size {
                 width: 1140.,
-                height: 690.,
+                height: 745.,
             },
         };
-        let result = view_class().and_then(|class| {
-            let alloc = send!(class, c"alloc", Id);
+        let result = view_class().and_then(|view_type| {
+            let alloc = send!(view_type, c"alloc", Id);
             let view = send!(alloc, c"initWithFrame:", Id, Rect => frame);
             if view.is_null() {
                 return Err("Could not initialize piano view".into());
             }
+            let types =
+                send!(class(c"NSArray"), c"arrayWithObject:", Id, Id => NSPasteboardTypeFileURL);
+            send!(view, c"registerForDraggedTypes:", (), Id => types);
             HANDLER.set(Some(Box::new(handler)));
             let result = if background {
                 preview(view, frame)
