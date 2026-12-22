@@ -329,6 +329,46 @@ fn the_rail_does_not_mask_treble_strikes_at_the_bench() {
 }
 
 #[test]
+fn isolated_notes_at_the_bench_keep_the_bright_edge_for_accents() {
+    let mut piano = Piano::new();
+    // Use the app's firmest voicing. Compare the pick-like band with
+    // the played pitch so turning the whole instrument down cannot help.
+    for lid in [0., 1.] {
+        let [soft, medium, accent] = [48, 74, 114].map(|velocity| {
+            let mut ratios = Vec::new();
+            for note in 64..=80 {
+                piano.silence();
+                piano.configure(Settings {
+                    position: Position::Player,
+                    felt: 1.,
+                    lid,
+                    room: 0.,
+                    ..Default::default()
+                });
+                piano.note_on(note, velocity);
+                let samples = play(&mut piano, RATE * 41 / 1000);
+                let attack = &samples[RATE * 5 / 1000..];
+                let hz = 440. * ((note as f32 - 69.) / 12.).exp2();
+                // Sixteen groups of nine bins cover 3–7 kHz in 36 ms.
+                let upper: f32 = (111..252)
+                    .step_by(9)
+                    .map(|i| band(attack, i as f32 * RATE as f32 / attack.len() as f32))
+                    .sum();
+                ratios.push(10. * (upper / band(attack, hz)).log10());
+            }
+            ratios.sort_by(f32::total_cmp);
+            if velocity == 74 {
+                assert!(*ratios.last().unwrap() < -26., "lid {lid}: {ratios:?}");
+            }
+            ratios[ratios.len() / 2]
+        });
+        assert!(medium < -31., "lid {lid}: {medium} dB");
+        assert!(medium > soft + 4., "lid {lid}: {soft} to {medium} dB");
+        assert!(accent > medium + 4., "lid {lid}: {medium} to {accent} dB");
+    }
+}
+
+#[test]
 fn softening_the_hammer_does_not_add_an_extra_bright_attack() {
     let mut piano = Piano::new();
     let frames = RATE * 32 / 1000;

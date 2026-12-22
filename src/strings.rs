@@ -51,7 +51,12 @@ impl Scale {
         // Crossfade at the wound break and towards the short treble scale.
         let middle =
             ((note as f32 - 38.) / 18.).clamp(0., 1.) * ((92. - note as f32) / 17.).clamp(0., 1.);
-        let mass_ratio = 1. - 0.19 * middle;
+        // Carry more head mass and a more yielding crown through the
+        // singing register. Keep the light tenor hammers and taper back
+        // to the short contact needed at the top of the scale.
+        let singing =
+            ((note as f32 - 60.) / 7.).clamp(0., 1.) * ((84. - note as f32) / 10.).clamp(0., 1.);
+        let mass_ratio = 1. - 0.19 * middle + 0.115 * singing;
         // The rapid surface response is strongest in the plain wire
         // scale. Fade into the much stiffer, shallower treble hammers.
         let fibre =
@@ -147,7 +152,7 @@ impl Scale {
             speed_ratio: mass_ratio.sqrt().recip(),
             // Relaxation stiffness in N/mm. The low-rate limit of this
             // branch is approximately 5.4 N s/m at full contact area.
-            fibre_stiffness: 5.4 * fibre * fibre_rate() / (1000. * DT),
+            fibre_stiffness: 5.4 * fibre * (1. - 0.53 * singing) * fibre_rate() / (1000. * DT),
             patch_ratio: 1. + 0.12 * middle,
             hammer_g: mass_ratio
                 * curve(
@@ -170,9 +175,10 @@ impl Scale {
                     (108, 4850.),
                 ],
             ),
-            // On short treble hammers less of the thin crown can be
-            // softened. Leave the balanced and harder settings alone.
-            dense_fraction: 0.5 * ((note as f32 - 77.) / 11.).clamp(0., 1.),
+            // As the crown gets thinner, less of it can be softened.
+            // Ease into that limit before the hammer mass falls away.
+            // This term affects only the softer half of the control.
+            dense_fraction: 0.5 * ((note as f32 - 67.) / 21.).clamp(0., 1.),
             // Estimated depth to denser felt in mm, and incremental
             // hardening in N/mm³ once the outer layer is compressed.
             felt_depth: curve(
@@ -248,7 +254,9 @@ impl Scale {
         // The more compliant surface lets the wire indent further. A
         // steep jump into the dense core would produce a second sharp
         // peak when the reflected wave arrives back at the hammer.
-        let stiffness_ratio = 1. + 0.08 * middle;
+        // Ease the initial compression and the rapid fibre response
+        // together. Leave the deeper backing available to a hard blow.
+        let stiffness_ratio = (1. + 0.08 * middle) * (1. - 0.62 * singing);
         scale.inner_stiffness *= 1. - 0.72 * middle;
         let outer = 0.20 * middle;
         let body = 0.70 * middle;

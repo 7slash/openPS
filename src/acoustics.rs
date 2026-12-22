@@ -125,7 +125,7 @@ struct RibMode {
 }
 
 impl RibMode {
-    fn new([x, y]: [f32; 2], cutoff: f32, order: usize) -> Self {
+    fn new([x, y]: [f32; 2], cutoff: f32, order: usize, project: impl Fn(f32) -> f32) -> Self {
         // Approximate the narrowing of the board towards each end.
         // As in the global plate, the two bending terms combine with
         // a mixed term from twisting the wood.
@@ -141,7 +141,7 @@ impl RibMode {
         Self {
             velocity: Band::new(hz, 54. / (1. + hz / 4100.)),
             bridge,
-            radiation: (0.75 * bridge + 0.45 * inner) / (1. + (hz / 4800.).powi(2)),
+            radiation: project(hz) * (0.75 * bridge + 0.45 * inner) / (1. + (hz / 4800.).powi(2)),
         }
     }
 }
@@ -150,6 +150,7 @@ impl RibMode {
 // adjacent ribs. Closer spacing raises the cutoff as inverse spacing
 // squared. Two broad bands account for unresolved and leaking modes.
 struct Bay {
+    projection: [f32; 3],
     bending: [Band<1>; 2],
     modes: [RibMode; 10],
     strip: surface::Strip,
@@ -164,12 +165,28 @@ impl Bay {
         // Effective width seen along the radiation path. The crossed
         // strings screen the bass bridge. The short treble end of the
         // long bridge is confined by the rim.
-        let projection = [0.35, 0.35, 0.58, 0.67, 0.67, 0.67, 0.49, 0.25][i];
+        let across = [0.35, 0.35, 0.58, 0.67, 0.67, 0.67, 0.49, 0.25][i];
+        // The exposed middle of the long bridge also launches a
+        // broad patch along the ribs. Integrate a Gaussian distribution
+        // of path lengths at each mode's frequency. Long waves add
+        // over the larger area. At short wavelengths only the compact
+        // source under the bridge remains coherent.
+        let along = |hz: f32| {
+            if matches!(i, 4 | 5) {
+                let phase = TAU * hz * (0.38 * span) / 343.;
+                0.24 + 1.26 * (-0.5 * phase * phase).exp()
+            } else {
+                1.
+            }
+        };
         let angle = [0.30_f32, 0.46, 0.53, 0.66, 0.86, 1.02, 1.17, 1.30][i];
         Self {
             bending: [Band::new(f, 3.7), Band::new(f * 3.64, 2.3)],
-            modes: std::array::from_fn(|j| RibMode::new(BRIDGE[i], f, j + 1)),
-            strip: surface::Strip::new(span * projection),
+            // The broad body and the short-wave overtones spread over
+            // the patch. Keep the transverse transition bands local.
+            projection: [655., 4550., f * 3.64].map(along),
+            modes: std::array::from_fn(|j| RibMode::new(BRIDGE[i], f, j + 1, along)),
+            strip: surface::Strip::new(span * across),
             // The crossing bass strings and plate screen the far patches.
             exposure: (0.48 - 0.86 * BRIDGE[i][1]).clamp(0., 1.),
             pan: [angle.cos(), angle.sin()],
@@ -429,21 +446,24 @@ impl Board {
                 + 0.000_018 * second
                 + 0.000_014 * motion;
             let open = bay.exposure;
-            let rib = 0.32 * first + 0.20 * second + (0.74 + 2.02 * open) * sound;
-            let diffuse = 1.50 * low
-                + 0.78 * body
-                + 1.02 * mid
-                + 0.85 * high
-                + open * (0.26 * mid + 0.59 * high - 0.08 * body);
+            let rib = |overtone| 0.32 * first + 0.20 * overtone + (0.74 + 2.02 * open) * sound;
+            // Inside the rim, the pickup also sees the concentrated
+            // motion under the pins, before the wave spreads out.
+            let driven = rib(second) + 3780. * response[i];
             let local = 1.10 * low
                 + 0.69 * crown
                 + 1.10 * body
                 + 0.93 * mid
                 + 1.07 * high
                 + open * (0.51 * mid + 0.79 * high - 0.27 * body);
-            // The resolved bending waves also radiate at the bridge
-            // itself. The rest of their pressure spreads across the bay.
-            let driven = rib + 3780. * response[i];
+            let [area, short, overtone] = bay.projection;
+            let (body, high) = (area * body, short * high);
+            let rib = rib(overtone * second);
+            let diffuse = 1.50 * low
+                + 0.78 * body
+                + 1.02 * mid
+                + 0.85 * high
+                + open * (0.26 * mid + 0.59 * high - 0.08 * body);
             let [diffuse, local] = bay
                 .strip
                 .radiate([diffuse + 0.88 * rib, local + 0.88 * driven]);
