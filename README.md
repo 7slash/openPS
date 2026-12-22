@@ -1,7 +1,7 @@
 # openPS
 
 A playable, sample-free concert grand in Rust. The first voicing takes the 2022 Yamaha CFX as its reference. Geometry, masses, losses and the acoustic response are estimates. See [the physical model](docs/model.md) for assumptions, equations and calibration work.
-More background in [progress and listening notes](docs/progress.md) and the [0.7 simulation audit](docs/audit.md).
+See the [research log](docs/research.md) for sources, experiments and listening checks, the [progress notes](docs/progress.md) for earlier revisions and the [0.7 simulation audit](docs/audit.md) for the original assessment.
 
 ## Play
 
@@ -84,13 +84,16 @@ cargo run --release --offline -- --concert december-light-closed.wav 68 0
 cargo run --release --offline -- --preview
 cargo test --offline
 cargo run --release --offline --example diagnose
+cargo run --release --offline --example diagnose -- --balance > target/balance.csv
 cargo run --release --offline --example timing
 cargo clippy --offline --all-targets -- -D warnings
 ```
 
 For a quick listen, `--singles` plays one key at a time for 24 seconds. It uses Player with 100% harder felt, an open lid, no pedal and no room. Listen to C4, E4, G4, A4, C5, E5, G5 and C6 at velocity 74. From 13.38 seconds, A4 and E5 each repeat at velocities 48, 74 and 114. The same gain applies to the entire file. Pass `0 0` after the filename for the closed lid, or `38 100` for Room at 38% with the lid open.
 
-The [diagnostic program](examples/diagnose.rs) opens with [isolated strikes at the bench](docs/model.md#single-notes-at-the-bench), then checks [low chords and treble decay](docs/model.md#balance-at-the-wound-bass-break). It also measures the first 32 ms of the attack separately from the body of the note, compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. The [action balance check](docs/model.md#action-balance-at-the-player) tracks the low thump beneath a treble note at all three positions with Room at 38%. The program runs offline with no audio device or reference files. See the [attack measurements](docs/model.md#pressure-across-the-ribs-and-the-first-32-ms) and [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
+Use `--balance` to measure all 88 notes at nine fixed MIDI velocities. It prints [stereo levels for six time windows](docs/research.md#repeat-the-measurements) as CSV. Use `--releases` for just the dry release and undamped decay checks.
+
+The [diagnostic program](examples/diagnose.rs) opens with dry releases and [isolated strikes at the bench](docs/model.md#single-notes-at-the-bench), then checks [low chords and treble decay](docs/model.md#balance-at-the-wound-bass-break). It also measures the first 32 ms of the attack separately from the body of the note, compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. The [action balance check](docs/model.md#action-balance-at-the-player) tracks the low thump beneath a treble note at all three positions with Room at 38%. The program runs offline with no audio device or reference files. See the [attack measurements](docs/model.md#pressure-across-the-ribs-and-the-first-32-ms) and [calibration results and limitations](docs/model.md#touch-and-sustain-in-strings).
 
 The [timing example](examples/timing.rs) measures how long the engine takes to render 128-frame blocks after a simultaneous strike of 8, 20, 40 or 88 keys with full sustain. It checks both Strings with balanced felt and no room, and Player with 100% harder felt and Room at 38%. It reports the slowest block and how many took longer than 2.67 ms. It runs without audio hardware. Compare release builds with similar background load.
 

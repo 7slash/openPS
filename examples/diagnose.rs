@@ -552,9 +552,7 @@ fn single_keys() {
     println!("  365–425 ms {early:5.1} dB   965–1025 ms {late:5.1} dB");
 }
 
-// Isolate the note ends that can be hidden by a full arrangement.
-// Use equal-width windows so that energy ratios are also power ratios.
-fn releases() {
+fn dry_player() -> Piano {
     let mut piano = Piano::new();
     piano.configure(Settings {
         position: Position::Player,
@@ -563,6 +561,45 @@ fn releases() {
         felt: 1.,
         volume: 0.76,
     });
+    piano
+}
+
+// One row per isolated blow, with a fixed gain across the whole keyboard.
+// Equal MIDI velocities give repeatable input, not equal forces at the keys.
+fn balance() {
+    let mut piano = dry_player();
+    let ms = RATE / 1000;
+    let mut signal = vec![[0.; 2]; 425 * ms];
+    println!(
+        "midi,velocity,dbfs_0_30,dbfs_10_70,dbfs_10_125,dbfs_70_190,dbfs_180_300,dbfs_365_425"
+    );
+    for velocity in [25, 40, 56, 70, 82, 96, 112, 125, 127] {
+        for note in LOW..=HIGH {
+            piano.silence();
+            piano.note_on(note, velocity);
+            piano.render(&mut signal);
+            print!("{note},{velocity}");
+            for (start, end) in [
+                (0, 30),
+                (10, 70),
+                (10, 125),
+                (70, 190),
+                (180, 300),
+                (365, 425),
+            ] {
+                let window = &signal[start * ms..end * ms];
+                let mean_square = energy(window) / (2 * window.len()) as f64;
+                print!(",{:.3}", db(mean_square));
+            }
+            println!();
+        }
+    }
+}
+
+// Isolate the note ends that can be hidden by a full arrangement.
+// Use equal-width windows so that energy ratios are also power ratios.
+fn releases() {
+    let mut piano = dry_player();
     let median = |mut values: Vec<f64>| {
         values.sort_by(f64::total_cmp);
         let mid = values.len() / 2;
@@ -614,8 +651,12 @@ fn releases() {
 }
 
 fn main() {
+    let option = std::env::args().nth(1);
+    if option.as_deref() == Some("--balance") {
+        return balance();
+    }
     releases();
-    if std::env::args().nth(1).as_deref() == Some("--releases") {
+    if option.as_deref() == Some("--releases") {
         return;
     }
     single_keys();
