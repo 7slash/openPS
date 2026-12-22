@@ -552,7 +552,72 @@ fn single_keys() {
     println!("  365–425 ms {early:5.1} dB   965–1025 ms {late:5.1} dB");
 }
 
+// Isolate the note ends that can be hidden by a full arrangement.
+// Use equal-width windows so that energy ratios are also power ratios.
+fn releases() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        room: 0.,
+        lid: 1.,
+        felt: 1.,
+        volume: 0.76,
+    });
+    let median = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        let mid = values.len() / 2;
+        (values[mid] + values[values.len() - 1 - mid]) * 0.5
+    };
+    let ms = RATE / 1000;
+    let mut signal = vec![[0.; 2]; 1000 * ms];
+    println!("Dry Player, open lid, hardest felt, volume 76%, pedals up");
+    println!("MIDI 61–88, median change from the final 40 ms before key-up");
+    for (velocity, release, held) in [(45, 104, 62), (79, 64, 100), (87, 112, 75)] {
+        let mut drops = [Vec::new(), Vec::new(), Vec::new()];
+        for key in 61..=88 {
+            piano.silence();
+            piano.note_on(key, velocity);
+            piano.render(&mut signal[..held * ms]);
+            let reference = energy(&signal[(held - 40) * ms..held * ms]);
+            piano.note_off_with_velocity(key, release);
+            piano.render(&mut signal[..490 * ms]);
+            for (group, start) in drops.iter_mut().zip([100, 210, 450]) {
+                group.push(db(
+                    energy(&signal[start * ms..(start + 40) * ms]) / reference
+                ));
+            }
+        }
+        let [early, middle, late] = drops.map(median);
+        println!(
+            "  v{velocity} off {release} held {held} ms   100–140 ms {early:5.1} dB   210–250 ms {middle:5.1} dB   450–490 ms {late:5.1} dB"
+        );
+    }
+    println!("MIDI 89–100, undamped, median change from 10–70 ms after note-on");
+    for velocity in [79, 102] {
+        let mut drops = [Vec::new(), Vec::new(), Vec::new()];
+        for key in 89..=100 {
+            piano.silence();
+            piano.note_on(key, velocity);
+            piano.render(&mut signal);
+            let reference = energy(&signal[10 * ms..70 * ms]);
+            for (group, start) in drops.iter_mut().zip([170, 365, 900]) {
+                group.push(db(
+                    energy(&signal[start * ms..(start + 60) * ms]) / reference
+                ));
+            }
+        }
+        let [early, middle, late] = drops.map(median);
+        println!(
+            "  v{velocity}   170–230 ms {early:5.1} dB   365–425 ms {middle:5.1} dB   900–960 ms {late:5.1} dB"
+        );
+    }
+}
+
 fn main() {
+    releases();
+    if std::env::args().nth(1).as_deref() == Some("--releases") {
+        return;
+    }
     single_keys();
     bench();
     attacks();

@@ -127,6 +127,36 @@ fn short_notes_keep_a_brief_unpedalled_tail_at_the_bench() {
 }
 
 #[test]
+fn repedalling_catches_the_remaining_vibration_of_a_short_note() {
+    let mut piano = Piano::new();
+    piano.configure(Settings {
+        position: Position::Player,
+        felt: 1.,
+        lid: 1.,
+        room: 0.,
+        ..Default::default()
+    });
+    let ms = RATE / 1000;
+    for note in [62, 69, 72, 79] {
+        let [early, late, dry] = [55, 270, 520].map(|delay| {
+            piano.silence();
+            piano.note_on(note, 82);
+            play(&mut piano, 85 * ms);
+            piano.note_off_with_velocity(note, 70);
+            play(&mut piano, delay * ms);
+            if delay < 520 {
+                piano.pedal(64, 127);
+                play(&mut piano, (520 - delay) * ms);
+            }
+            // Compare the same window well after the pedal mechanism
+            // has moved, with no new hammer impact in any take.
+            power(&play(&mut piano, 155 * ms))
+        });
+        assert!(early > 5. * late && late > 2. * dry, "note {note}");
+    }
+}
+
+#[test]
 fn half_pedal_extends_decay_and_sostenuto_only_catches_held_notes() {
     let decay = |sustain: u8, before: bool, after: bool| {
         let mut p = Piano::new();
