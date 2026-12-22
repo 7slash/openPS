@@ -14,6 +14,8 @@ struct Transform(f64, f64, f64, f64, f64, f64);
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    fn CGContextDrawImage(c: Ctx, rect: Rect, image: Ref);
+    fn CGContextSetInterpolationQuality(c: Ctx, quality: i32);
     fn CGContextSaveGState(c: Ctx);
     fn CGContextRestoreGState(c: Ctx);
     fn CGContextTranslateCTM(c: Ctx, x: f64, y: f64);
@@ -41,6 +43,7 @@ unsafe extern "C" {
 }
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    fn CFDataCreate(alloc: Ref, bytes: *const u8, len: isize) -> Ref;
     fn CFRelease(x: Ref);
     fn CFStringCreateWithBytes(
         alloc: Ref,
@@ -70,6 +73,40 @@ unsafe extern "C" {
     fn CTLineDraw(line: Ref, c: Ctx);
 }
 
+#[link(name = "ImageIO", kind = "framework")]
+unsafe extern "C" {
+    fn CGImageSourceCreateWithData(data: Ref, options: Ref) -> Ref;
+    fn CGImageSourceCreateImageAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
+}
+
+pub struct Image(Ref);
+
+impl Image {
+    pub fn png(bytes: &[u8]) -> Option<Self> {
+        // SAFETY: CFData copies the slice. Each successful Create owns
+        // one reference. The CGImage retains its own backing storage.
+        unsafe {
+            let data = CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize);
+            if data.is_null() {
+                return None;
+            }
+            let source = CGImageSourceCreateWithData(data, null());
+            CFRelease(data);
+            if source.is_null() {
+                return None;
+            }
+            let image = CGImageSourceCreateImageAtIndex(source, 0, null());
+            CFRelease(source);
+            (!image.is_null()).then(|| Self(image))
+        }
+    }
+}
+impl Drop for Image {
+    fn drop(&mut self) {
+        // SAFETY: only owned, non-null images are wrapped.
+        unsafe { CFRelease(self.0) }
+    }
+}
 pub struct Canvas(Ctx);
 
 pub fn mix(from: u32, to: u32, amount: f64) -> u32 {
@@ -118,6 +155,16 @@ impl Canvas {
             draw();
             CGContextRestoreGState(self.0);
         }
+    }
+    pub fn image(&self, image: &Image, x: f64, y: f64, width: f64, height: f64) {
+        // NSView is flipped, Quartz images use a bottom-left origin.
+        self.group([1., 0., 0., -1., x, y + height], || {
+            // SAFETY: both references are live for this synchronous draw.
+            unsafe {
+                CGContextSetInterpolationQuality(self.0, 3);
+                CGContextDrawImage(self.0, Rect(0., 0., width, height), image.0);
+            }
+        });
     }
     fn color(&self, color: u32) {
         let [r, g, b] = rgb(color);

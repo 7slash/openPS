@@ -485,8 +485,8 @@ impl Ui {
         let cy = l.cy();
         super::grand::draw(
             c,
-            (w / 2. + 56., cy),
-            ((w - 575.) / 535.).min((h - 325.) / 375.),
+            (w / 2. + 4., cy - 6.),
+            ((w - 580.) / 460.).min((h - 313.) / 380.),
             self.settings.lid,
             &self.held,
         );
