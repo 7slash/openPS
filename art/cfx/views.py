@@ -126,37 +126,47 @@ def marks(n):
                     yield project(a+delta*t0),project(a+delta*t1),diameter
                 first=None
 
-    def key_surface(i,m,x):
-        # A raised sharp occludes a little of the white key on its far side.
-        # Project its upper edge onto the plane of the naturals. For the
-        # shallower side camera only the exposed front lip is clear.
+    fallboard=177
+    def key_surface(i,m,x,reflected=False):
+        # Trace the reflection from the virtual eye behind the fallboard.
+        camera=S.camera.location*1000
+        eye_y=2*fallboard-camera.y if reflected else camera.y
         if m%12 in (1,3,6,8,10):
-            return [(x+dx,y,752.25) for dx,y in [(-4.44,83),(4.44,83),(4.44,172),(-4.44,172)]]
-        left,right=x-10.98,x+10.98
-        outline=[(left,25.25),(right,25.25)]
+            w=4.44 if S.camera==front else 4.12
+            return [(x+dx,y,752) for dx,y in [(-w,84),(w,84),(w,171.8),(-w,171.8)]]
+        # The raised sharps hide more of the naturals in the mirror.
+        # Project the nose of a sharp onto the plane of the naturals.
+        slope=12/(camera.z-752)
+        shoulder=min(75.4,82.5+(82.5-eye_y)*slope-.6)
+        w=10.98 if S.camera==front else 10.42
+        left,right=x-w,x+w
         if S.camera==front:
-            eye=front.location*1000
-            slope=12/(eye.z-752)
-            shoulder=min(75.6,82.5+(82.5-eye.y)*slope)
-            shift=(x-eye.x)*slope
+            shift=(x-camera.x)*slope
             lo,hi=left,right
             if m>21 and m%12 in (2,4,7,9,11):
                 lo=layout['keys'][i-1][1]+max(6.6,5.25+shift)
             if m<108 and m%12 in (0,2,5,7,9):
                 hi=layout['keys'][i+1][1]-max(6.6,5.25-shift)
             assert left<=lo<hi<=right
-            outline.extend([(right,shoulder),(hi,shoulder),(hi,171),(lo,171),
-                            (lo,shoulder),(left,shoulder)])
-        elif m==108:
-            # The treble end block hides the back of C8 from the side.
-            # Intersect sightlines through its near corner with the key top.
-            eye=side.location*1000
-            def edge(px):
-                return 26+(620-px)*(26-eye.y)/(eye.x-620)
-            outline.extend([(right,edge(right)),(left,edge(left))])
+            outline=[(left,25.25),(right,25.25),(right,shoulder),(hi,shoulder),
+                     (hi,171),(lo,171),(lo,shoulder),(left,shoulder)]
+        elif reflected:
+            # The treble scroll masks the last few millimetres of the
+            # fallboard. Only the inside edge of C8 clears the end block.
+            limit=702
+            tilt=(camera.x-limit)/(fallboard-camera.y)
+            nose=max(27,fallboard-(limit-left-1)/tilt)
+            if m==108:
+                nose,shoulder=76,150
+                right=620-(camera.x-620)*14/(camera.z-754)
+            def edge(y):return min(right,limit-(fallboard-y)*tilt)
+            assert left<edge(nose) and nose<shoulder
+            outline=[(left,nose),(edge(nose),nose),(edge(shoulder),shoulder),(left,shoulder)]
         else:
-            outline.extend([(right,75.6),(left,75.6)])
-        return [(px,py,740.3) for px,py in outline]
+            # Only the lip is exposed in Side. The end block clips C8.
+            def edge(px):return min(74.5,25+(620-px)*(25-camera.y)/(camera.x-620))
+            outline=[(left,26),(right,26),(right,edge(right)),(left,edge(left))]
+        return [(px,py,740) for px,py in outline]
 
     courses=[[] for _ in runs]
     for name,_,_,_,key_index in scale['wires']:
@@ -167,9 +177,11 @@ def marks(n):
     count=lit=0
     for i,((m,x),(_,_,unisons)) in enumerate(zip(layout['keys'],runs)):
         key=key_surface(i,m,x)
+        reflection=key_surface(i,m,x,True)
+        assert len(key)==len(reflection)
         data.append(len(key))
         for pt in key:point2(project(V(pt)*.001))
-        for px,py,pz in key:point2(project(V((px,354-py,pz))*.001))
+        for px,py,pz in reflection:point2(project(V((px,2*fallboard-py,pz))*.001))
         assert len(courses[i])==unisons
         data.append(unisons)
         for name in courses[i]:

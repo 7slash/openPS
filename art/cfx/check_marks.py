@@ -14,12 +14,17 @@ def check_marks(view):
 
     # Work backwards from the quantized image coordinates that the player
     # actually reads. Its origin is top left, in contrast to the camera plane.
-    def pick(uv):
+    def pick(uv, reflected=False):
         x = left + uv.x * (right - left)
         y = top - uv.y * (top - bottom)
         ray = (basis @ V((x, y, frame[0].z))).normalized()
-        hit, _, _, face, obj, _ = S.ray_cast(graph, eye, ray)
+        hit, p, normal, face, obj, _ = S.ray_cast(graph, eye, ray)
         assert hit, (view, uv)
+        if reflected and not obj.name.startswith("Inlay_"):
+            assert obj.name == "Fallboard", (view, uv, obj.name)
+            ray = ray.reflect(normal)
+            hit, _, _, face, obj, _ = S.ray_cast(graph, p + ray * .00005, ray)
+            assert hit, (view, uv)
         return obj, face
 
     data = BytesIO((root/'macos/grand'/(view+'.marks')).read_bytes())
@@ -32,19 +37,30 @@ def check_marks(view):
         return data.read(1)[0]
 
     wires = iter(scale['wires'])
+    key_checks = 0
     checks = 0
     size = V((S.render.resolution_x, S.render.resolution_y))
     for midi in range(21, 109):
         vertices = byte()
         assert vertices in (4, 8)
-        outline = [point() for _ in range(vertices)]
-        data.read(4 * vertices)  # virtual image behind the fallboard
-        front = (outline[0] + outline[1]) / 2
-        back = (outline[vertices//2] + outline[vertices//2 + 1]) / 2
-        for depth in (.12, .45, .81):
-            obj, _ = pick(back.lerp(front, depth))
-            assert obj.name in (f'Natural_{midi:03}', f'Lip_{midi:03}', f'Sharp_{midi:03}'), (
-                view, midi, depth, obj.name)
+        # Check both halves of each natural, including the narrower part
+        # between raised sharps. Brass can cover a reflection on the board.
+        sections = [(0, 1, 2, -1)]
+        if vertices == 8:
+            sections.append((6, 3, 4, 5))
+        key_names = (f'Natural_{midi:03}', f'Lip_{midi:03}', f'Sharp_{midi:03}')
+        for reflected in (False, True):
+            outline = [point() for _ in range(vertices)]
+            for a, b, c, d in sections:
+                for depth in (.06, .5, .94):
+                    u = outline[a].lerp(outline[d], depth)
+                    v = outline[b].lerp(outline[c], depth)
+                    for across in (.05, .5, .95):
+                        obj, _ = pick(u.lerp(v, across), reflected)
+                        key_checks += 1
+                        if reflected and obj.name.startswith('Inlay_'):
+                            continue
+                        assert obj.name in key_names, (view, midi, reflected, depth, across, obj.name)
         for _ in range(byte()):
             name, *_, key = next(wires)
             assert key == midi - 21
@@ -62,7 +78,7 @@ def check_marks(view):
                     assert wire_owner.get(obj, {}).get(index) == name, (view, name, t, obj.name)
                     checks += 1
     assert not data.read(1) and next(wires, None) is None
-    print('Checked', view, '264 key probes and', checks, 'wire probes', flush=True)
+    print('Checked', view, key_checks, 'key and reflection probes and', checks, 'wire probes', flush=True)
 
 
 for view in names:

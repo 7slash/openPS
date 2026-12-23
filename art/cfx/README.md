@@ -58,4 +58,4 @@ To check the packed coordinates against the stage 8 meshes without rendering the
 CHECK_MARKS=1 blender -b --factory-startup -t 6 --python-exit-code 1 -P art/cfx/studio.py -- 8 front-open,front-half,front-shut,open,half,shut 4160 512
 ```
 
-[check_marks.py](check_marks.py) reconstructs rays through the stored outlines at three depths per key. Each visible span gets a midpoint test plus two further tests when longer than six pixels. At string crossings even a hit on another wire of the same note fails the check.
+[check_marks.py](check_marks.py) samples a 3 × 3 grid on each key and on its reflection. The wider fronts and narrower backs of the Front naturals get separate grids. A reflected ray must reach the right key after bouncing off the fallboard, unless the brass lettering covers the reflection. Each visible string span gets a midpoint test plus two further tests when longer than six pixels. At crossings even a hit on another wire of the same note fails the check.
