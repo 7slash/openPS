@@ -25,6 +25,7 @@ unsafe extern "C" {
     fn CGContextSetTextPosition(c: Ctx, x: f64, y: f64);
     fn CGContextSetRGBFillColor(c: Ctx, r: f64, g: f64, b: f64, a: f64);
     fn CGContextSetRGBStrokeColor(c: Ctx, r: f64, g: f64, b: f64, a: f64);
+    fn CGContextSetBlendMode(c: Ctx, mode: i32);
     fn CGContextSetLineWidth(c: Ctx, w: f64);
     fn CGContextSetLineCap(c: Ctx, cap: i32);
     fn CGContextSetLineJoin(c: Ctx, join: i32);
@@ -231,6 +232,44 @@ impl Canvas {
             CGContextSetRGBStrokeColor(self.0, r, g, b, 1.);
             CGContextSetLineWidth(self.0, width);
             CGContextStrokePath(self.0);
+        }
+    }
+    // A lacquer reflection must leave the brighter brass inlay visible.
+    pub fn reflected_key(&self, shape: &[Point], color: u32) {
+        // SAFETY: kCGBlendModeLighten is 5. Scope it to this one fill.
+        unsafe {
+            CGContextSaveGState(self.0);
+            CGContextSetBlendMode(self.0, 5);
+            self.poly(shape, color);
+            CGContextRestoreGState(self.0);
+        }
+    }
+    pub fn segments(
+        &self,
+        lines: impl Iterator<Item = [Point; 2]>,
+        width: f64,
+        color: u32,
+        alpha: f64,
+    ) {
+        let [r, g, b] = rgb(color);
+        let mut lines = lines.peekable();
+        if lines.peek().is_none() {
+            return;
+        }
+        // SAFETY: each disjoint subpath belongs to the borrowed draw context.
+        // Butt caps end the light at the visible edge of each obstruction.
+        unsafe {
+            CGContextSaveGState(self.0);
+            CGContextSetLineCap(self.0, 0);
+            CGContextBeginPath(self.0);
+            for [(x, y), (u, v)] in lines {
+                CGContextMoveToPoint(self.0, x, y);
+                CGContextAddLineToPoint(self.0, u, v);
+            }
+            CGContextSetRGBStrokeColor(self.0, r, g, b, alpha);
+            CGContextSetLineWidth(self.0, width);
+            CGContextStrokePath(self.0);
+            CGContextRestoreGState(self.0);
         }
     }
     pub fn text_fit(&self, value: &str, at: Point, width: f64, size: f64, color: u32) {

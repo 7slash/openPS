@@ -3,13 +3,13 @@ for (nm,a,b,r,k),pin in zip(scale['wires'],scale['pins']):
     d=(V(b)-V(a)).normalized()
     groupname='Bass strings' if k<=21 else 'Plain wire'
     if k<=21:
-        cyl(a,V(a)+d*43,.605,'steel',groupname,9)
-        cyl(V(a)+d*43,V(b)-d*24,r,'copper',groupname,12)
-        cyl(V(b)-d*24,b,.60,'steel',groupname,9)
-    else:cyl(a,b,r,'steel',groupname,9)
+        wire_piece(nm,a,V(a)+d*43,.605,'steel',groupname)
+        wire_piece(nm,V(a)+d*43,V(b)-d*24,r,'copper',groupname,24)
+        wire_piece(nm,V(b)-d*24,b,.60,'steel',groupname)
+    else:wire_piece(nm,a,b,r,'steel',groupname)
     x,y,z=pin
     spin(pin,Z,[(0,3.27),(9,3.27),(10,3.36),(16,3.36),(17,3.14),(24,3.14)],'steel','Tuning pins',12)
-    cyl((x,y,866),a,.55,'steel','Tuning pins',9)
+    wire_piece(nm,(x,y,866),a,.55,'steel','Tuning pins')
     cuboid((x,y,878),(4.9,4.9,8.2),'plated pin','Tuning pins',Matrix.Rotation(k*.164,3,'Z'))
     for zz in [863,865,867]:torus((x,y,zz),Z,3.3,.63,'nickel','Tuning pins',10,5)
 for i,(x,y,z,s,w,l) in enumerate(layout['damper_heads']):

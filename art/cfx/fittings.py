@@ -25,6 +25,17 @@ def cyl(a,b,r,mat,g='Turned hardware',steps=18,edge=0):
     h=dist(a,b);e=min(edge,h*.45,r*.55)
     profile=[(0,r-e),(e,r),(h-e,r),(h,r-e)] if e else [(0,r),(h,r)]
     spin(a,V(b)-V(a),profile,mat,g,steps)
+# Keep the face range of each wire in its batched mesh. Camera rays can
+# then distinguish it from a neighbouring string, even at a crossing.
+wire_paths=defaultdict(list)
+batch_objects={}
+def wire_piece(name,a,b,r,mat,group_name,sides=20):
+    batch=(group_name,mat)
+    faces=batches[batch][1]
+    start=len(faces)
+    cyl(a,b,r,mat,group_name,sides)
+    wire_paths[name].append((V(a)*.001,V(b)*.001,r*.001,batch,range(start,len(faces))))
+
 def torus(o,axis,r,t,mat,g='Turned hardware',steps=40,sides=10):
     spin(o,axis,[(t*sin(i*2*pi/sides),r+t*cos(i*2*pi/sides)) for i in range(sides)],mat,g,steps,True)
 def cuboid(center,dims,mat,g='Cabinet trim',rot=None):
@@ -58,7 +69,7 @@ def rail(points,width,height,mat,g,bev=0):
     e=i+4*(len(path)-1);faces.extend([(i+3,i+2,i+1,i),(e,e+1,e+2,e+3)])
 def flush():
     for (g,m),(v,f) in batches.items():
-        if v:mesh(g+' • '+m,v,f,m,g,0,True)
+        if v:batch_objects[g,m]=mesh(g+' • '+m,v,f,m,g,0,True)
     batches.clear()
 Z=(0,0,1);X=(1,0,0);Y=(0,1,0)
 

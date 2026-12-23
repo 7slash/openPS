@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use super::canvas::{Align::*, Canvas, Font::*, mix};
-use super::grand::Angle;
+use super::grand::{Angle, Portrait};
 use super::recording::{Recorder, Status};
 use super::window::{self, Event};
 use crate::input;
@@ -45,21 +45,26 @@ struct Layout {
     scale: f64,
     w: f64,
     h: f64,
+    camera: Angle,
 }
 impl Layout {
-    fn new(width: f64, height: f64) -> Self {
+    fn new(width: f64, height: f64, camera: Angle) -> Self {
         let scale = (width / 1140.).min(height / 745.);
         Self {
             scale,
             w: width / scale,
             h: height / scale,
+            camera,
         }
     }
     fn cy(self) -> f64 {
-        (self.h - 229.) / 2.
+        (self.keyboard() - 58.) / 2.
     }
     fn keyboard(self) -> f64 {
-        self.h - 171.
+        match self.camera {
+            Angle::Side => self.h - 171.,
+            Angle::Front => self.h,
+        }
     }
     fn strip(self) -> f64 {
         self.keyboard() - 38.
@@ -92,6 +97,21 @@ impl Layout {
     fn record(self) -> f64 {
         self.w - 359.
     }
+    fn portrait(self) -> Portrait {
+        let available = self.rail() - 27. - 65.;
+        let center = 65. + available / 2.;
+        let (scale, y) = match self.camera {
+            Angle::Side => (((self.w - 580.) / 460.).min(available / 380.), center),
+            Angle::Front => {
+                // The pedal tips are 244 points below the camera centre at
+                // unit scale. Keep them clear of the transport on wide screens.
+                let size = ((self.w - 560.) / 580.).min(available / 480.);
+                let bottom = self.rail() - 27.;
+                (size, (center + 12. * size).min(bottom - 258. * size))
+            }
+        };
+        Portrait::new(self.camera, (self.w / 2. + 4., y), scale)
+    }
     fn keys(self) -> impl Iterator<Item = (u8, f64, f64, f64)> {
         let step = (self.w - 48.) / 52.;
         let mut i = 0;
@@ -106,6 +126,9 @@ impl Layout {
         })
     }
     fn hit(self, x: f64, y: f64) -> Option<(u8, f64)> {
+        if self.camera == Angle::Front {
+            return self.portrait().key_at(x, y);
+        }
         let top = self.keyboard();
         self.keys()
             .filter(|&(_, left, w, h)| x >= left && x < left + w && y >= top && y <= top + h)
@@ -145,7 +168,6 @@ pub struct Ui {
     pub devices: Option<usize>,
     pub settings: Settings,
     layout: Layout,
-    angle: Angle,
     base: u8,
     velocity: u8,
     curve: i8,
@@ -172,8 +194,7 @@ impl Ui {
             hover: false,
             devices: Some(0),
             settings: super::play_settings(),
-            layout: Layout::new(1140., 745.),
-            angle: Angle::Side,
+            layout: Layout::new(1140., 745., Angle::Side),
             base: 60,
             velocity: VELOCITY,
             curve: 0,
@@ -206,7 +227,7 @@ impl Ui {
                 width,
                 height,
             } => {
-                self.layout = Layout::new(width, height);
+                self.layout = Layout::new(width, height, self.layout.camera);
                 let scale = self.layout.scale;
                 canvas.group([scale, 0., 0., scale, 0., 0.], || self.draw(canvas));
             }
@@ -379,9 +400,10 @@ impl Ui {
             self.player_down(x);
             return;
         }
-        if y >= l.keyboard() {
+        let hit = l.hit(x, y);
+        if hit.is_some() || (l.camera == Angle::Side && y >= l.keyboard()) {
             self.drag = Drag::Keys;
-            self.motion(x, y);
+            self.play_mouse(hit);
             return;
         }
         if (y - l.strip()).abs() < 20. {
@@ -422,7 +444,7 @@ impl Ui {
             return;
         }
         if (l.angle()..l.angle() + 34.).contains(&y) && (50.0..269.0).contains(&x) {
-            self.angle = ANGLES[((x - 50.) / 112.5) as usize].0;
+            self.layout.camera = ANGLES[((x - 50.) / 112.5) as usize].0;
             return;
         }
         if (l.lid()..l.lid() + 54.).contains(&y) && (50.0..275.0).contains(&x) {
@@ -440,6 +462,18 @@ impl Ui {
             }
         }
     }
+    fn play_mouse(&mut self, hit: Option<(u8, f64)>) {
+        if self.mouse == hit.map(|(note, _)| note) {
+            return;
+        }
+        if let Some(prev) = self.mouse.take() {
+            input::mouse(prev, 0);
+        }
+        if let Some((note, depth)) = hit {
+            input::mouse(note, (27. + depth * 100.) as u8);
+            self.mouse = Some(note);
+        }
+    }
     fn motion(&mut self, x: f64, y: f64) {
         match self.drag {
             Drag::Curve(start, initial) => {
@@ -447,18 +481,7 @@ impl Ui {
                 self.curve = if value.abs() <= 2 { 0 } else { value };
                 input::set_curve(self.curve);
             }
-            Drag::Keys => {
-                let hit = self.layout.hit(x, y);
-                if self.mouse != hit.map(|v| v.0) {
-                    if let Some(prev) = self.mouse.take() {
-                        input::mouse(prev, 0);
-                    }
-                    if let Some((n, depth)) = hit {
-                        input::mouse(n, (27. + depth * 100.) as u8);
-                        self.mouse = Some(n);
-                    }
-                }
-            }
+            Drag::Keys => return self.play_mouse(self.layout.hit(x, y)),
             Drag::Seek(_) => self.drag = Drag::Seek(self.seek_position(x)),
             Drag::Volume => {
                 self.settings.volume = ((x - self.layout.w + 262.) / 119.).clamp(0., 1.) as f32
@@ -480,21 +503,7 @@ impl Ui {
         let l = self.layout;
         let (w, h) = (l.w, l.h);
         c.rect(0., 0., w, h, BG);
-        // The front camera has extra space above and below the keyboard.
-        // Draw behind the toolbars so taller windows reveal more of the case.
-        let available = l.rail() - 27. - 65.;
-        let (scale, offset) = match self.angle {
-            Angle::Side => ((w - 580.) / 460., 0.),
-            Angle::Front => ((w - 560.) / 580., 12.),
-        };
-        let scale = scale.min(available / 380.);
-        self.angle.draw(
-            c,
-            (w / 2. + 4., 65. + available / 2. + offset * scale),
-            scale,
-            self.settings.lid,
-            &self.held,
-        );
+        l.portrait().draw(c, self.settings.lid, &self.held);
         c.rect(0., 0., w, 65., BAR);
         c.rect(0., 64., w, 1., EDGE);
         for (i, b) in [19., 25., 22., 17., 12., 8.].into_iter().enumerate() {
@@ -564,7 +573,7 @@ impl Ui {
                 (50. + 112.5 * i as f64, l.angle()),
                 106.5,
                 label,
-                self.angle == angle,
+                l.camera == angle,
             );
         }
         c.text("Lid position", (51., l.lid() - 10.), 14., Normal, Left, DIM);
@@ -678,7 +687,9 @@ impl Ui {
         c.rect(x + 12., y - 4., 8., 8., DIM);
         c.text("Panic", (x + 29., y + 5.), 13., Normal, Left, WHITE);
         c.text("Esc", (x + 69., y + 4.), 11., Normal, Left, DIM);
-        self.draw_keys(c);
+        if l.camera == Angle::Side {
+            self.draw_keys(c);
+        }
         if self.help {
             self.guide(c);
         }
@@ -1019,10 +1030,7 @@ impl Ui {
             DIM,
         );
         for (i, (label, detail)) in [
-            (
-                "A W S E D F …",
-                "Play the marked notes. Hold keys for chords.",
-            ),
+            ("A W S E D F …", "Play from C. Side shows the key bindings."),
             ("Z / X", "Move down or up one octave."),
             ("↑ / ↓", "Change computer keyboard velocity."),
             ("Mouse", "Drag across keys. Lower strikes play louder."),
@@ -1202,7 +1210,7 @@ mod tests {
         let frame = ui.player.frame;
         ui.handle(Event::Down(216., ui.layout.angle() + 17.));
         advance(&mut ui);
-        assert_eq!(ui.angle, Angle::Front);
+        assert_eq!(ui.layout.camera, Angle::Front);
         assert!(ui.player.frame > frame && ui.player.playing);
         assert!(ui.held[(60 - LOW) as usize] && ui.pedals[2] == 127);
         std::fs::write(&path, b"bad").unwrap();
@@ -1213,7 +1221,7 @@ mod tests {
         advance(&mut ui);
         assert!(!ui.player.playing && !ui.held[(60 - LOW) as usize] && ui.pedals[2] == 0);
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.)] {
-            let l = Layout::new(width, height);
+            let l = Layout::new(width, height, ui.layout.camera);
             ui.layout = l;
             let y = l.rail() * l.scale;
             let (a, b) = l.timeline();
@@ -1245,7 +1253,7 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            let l = Layout::new(width, height);
+            let l = Layout::new(width, height, Angle::Side);
             ui.layout = l;
             let (sustain, w) = l.pedal(2);
             assert!(l.record() > sustain + w && l.record() + 207. < l.w - 141.);
@@ -1275,9 +1283,9 @@ mod tests {
         let _host = input::TEST_HOST.lock().unwrap();
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
             let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
-            let l = Layout::new(width, height);
+            let l = Layout::new(width, height, Angle::Side);
             ui.layout = l;
-            assert_eq!(ui.angle, Angle::Side);
+            assert_eq!(ui.layout.camera, Angle::Side);
             assert!(l.angle() + 34. < l.lid() && l.lid() + 54. < l.pickup());
             assert!(l.pickup() + 34. < l.rail() - 27.);
             ui.held[39] = true;
@@ -1287,8 +1295,16 @@ mod tests {
                 ui.handle(Event::Down(x, (l.pickup() + 17.) * l.scale));
                 let controls = super::super::pack(ui.settings);
                 for (x, angle) in [(215., Angle::Front), (103., Angle::Side)] {
-                    ui.handle(Event::Down(x * l.scale, (l.angle() + 17.) * l.scale));
-                    assert_eq!(ui.angle, angle);
+                    ui.handle(Event::Down(
+                        x * l.scale,
+                        (ui.layout.angle() + 17.) * l.scale,
+                    ));
+                    assert_eq!(ui.layout.camera, angle);
+                    assert_eq!(
+                        ui.layout.h - ui.layout.keyboard(),
+                        if angle == Angle::Front { 0. } else { 171. }
+                    );
+                    assert!(ui.layout.pickup() + 34. < ui.layout.rail() - 27.);
                     assert_eq!(super::super::pack(ui.settings), controls);
                     assert!(ui.held[39] && ui.drag == Drag::None);
                 }
@@ -1297,11 +1313,57 @@ mod tests {
     }
 
     #[test]
+    fn front_plays_the_painted_keys_and_releases_on_drag_or_blur() {
+        let _host = input::TEST_HOST.lock().unwrap();
+        let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
+        let mut piano = openps::Piano::new();
+        let mut advance = |ui: &mut Ui| {
+            input::render(&mut piano, &mut [[0.; 2]; 64], 0, 0., openps::Piano::render);
+            ui.handle(Event::Tick);
+        };
+        input::panic_off();
+        advance(&mut ui);
+        ui.handle(Event::Down(211., ui.layout.angle() + 15.));
+        // Independent targets on the default 1140 × 745 front portrait.
+        for lid in [0., 0.5, 1.] {
+            ui.settings.lid = lid;
+            ui.handle(Event::Down(554., 466.)); // C4 at the white lip
+            advance(&mut ui);
+            assert!(ui.held[(60 - LOW) as usize]);
+            ui.handle(Event::Drag(557., 446.)); // C♯4 above the lip
+            advance(&mut ui);
+            assert_eq!(ui.mouse, Some(61));
+            assert!(!ui.held[(60 - LOW) as usize] && ui.held[(61 - LOW) as usize]);
+            ui.handle(Event::Drag(557., 419.)); // reflected keys
+            advance(&mut ui);
+            assert!(!ui.held.contains(&true));
+            ui.handle(Event::Drag(570., 464.)); // E4
+            advance(&mut ui);
+            assert!(ui.held[(64 - LOW) as usize]);
+            ui.handle(Event::Blur);
+            advance(&mut ui);
+            assert!(!ui.held.contains(&true) && ui.drag == Drag::None);
+        }
+
+        // The old keyboard area no longer plays notes. Computer keys still do.
+        ui.handle(Event::Down(300., 590.));
+        assert!(ui.mouse.is_none() && ui.drag == Drag::None);
+        ui.handle(Event::Key(CODES[0], true));
+        ui.handle(Event::Down(554., 466.));
+        ui.handle(Event::Up(554., 466.));
+        advance(&mut ui);
+        assert!(ui.held[(60 - LOW) as usize]);
+        ui.handle(Event::Key(CODES[0], false));
+        advance(&mut ui);
+        assert!(!ui.held.contains(&true));
+    }
+
+    #[test]
     fn position_buttons_keep_the_lid_setting_at_every_size() {
         let _host = input::TEST_HOST.lock().unwrap();
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
             let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
-            ui.layout = Layout::new(width, height);
+            ui.layout = Layout::new(width, height, Angle::Side);
             let l = ui.layout;
             assert!(l.pickup() + 34. < l.strip() - 36.);
             for (i, (position, _)) in POSITIONS.into_iter().enumerate().rev() {
@@ -1317,7 +1379,7 @@ mod tests {
     #[test]
     fn all_keys_have_distinct_click_targets_at_each_size() {
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
-            let l = Layout::new(width, height);
+            let l = Layout::new(width, height, Angle::Side);
             for (n, x, w, h) in l.keys() {
                 let hit = l.hit(x + w / 2., l.keyboard() + h - 4.);
                 assert_eq!(hit.map(|a| a.0), Some(n));

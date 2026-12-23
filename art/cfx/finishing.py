@@ -98,7 +98,7 @@ bead('Crown bead',[p+V((-3,0,5)) for p in crest],1.64,'gold edge','Crown carving
 holes=layout['bass_drills']+layout['table_drills']+layout['bell_drills']
 assert len(holes)==len(scale['wires'])==243
 singles=[];wound=[]
-for (x,y,r),(_,a,b,_,k) in zip(holes,scale['wires']):
+for (x,y,r),(name,a,b,_,k) in zip(holes,scale['wires']):
     bass=k<22
     floor_z=843 if k<8 else 848 if 22<=k<45 else 854
     top=855 if k<8 else 872 if bass else 869
@@ -108,7 +108,7 @@ for (x,y,r),(_,a,b,_,k) in zip(holes,scale['wires']):
     normal=V((direction.y,-direction.x,0)).normalized()
     tangent=end+normal*(r+.25)
     gauge=.77 if bass else .47
-    cyl(start,tangent,gauge,'nickel' if bass else 'steel','Hitch tails',10)
+    wire_piece(name,start,tangent,gauge,'nickel' if bass else 'steel','Hitch tails')
     if bass:
         (singles if k<8 else wound).append((start,end))
     cyl((x,y,floor_z-10),end+V((0,0,6)),r-.15,'plated pin','Duplex hitch',16,.42)

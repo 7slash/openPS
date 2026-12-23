@@ -9,7 +9,7 @@ Open **dist/openPS.app** on this Mac. Start with the **A**, **D** and **G** keys
 
 | Input | Action |
 |---|---|
-| A W S E D F T G Y H U J K O L P ; ' | Chromatic notes starting at C4 on a US keyboard. The app uses physical key positions and shows labels on the corresponding piano keys. |
+| A W S E D F T G Y H U J K O L P ; ' | Chromatic notes starting at C4 on a US keyboard. The app uses physical key positions. Side shows the labels on the lower keyboard. |
 | Z / X or left / right arrows | Move down or up one octave. At the bottom and top, only keys inside A0–C8 play. |
 | Up / down arrows | Set computer-key velocity. |
 | Mouse | Click or drag on the 88 keys. The front of a key plays louder. Drag a dial up or right to increase its value. |
@@ -30,7 +30,7 @@ Standard MIDI File formats 0 and 1 are supported. All tracks and channels play t
 
 ### Record a take
 
-Press **R** or click **Record** above the keys. The red timer counts recorded audio. Play from a MIDI controller, the computer keyboard or the on-screen keys. Leave time for the last notes to decay, then press **R** again or click **Stop**. Closing the window or quitting normally also finishes the take.
+Press **R** or click **Record** beside the pedals. The red timer counts recorded audio. Play from a MIDI controller, the computer keyboard or the on-screen keys. Leave time for the last notes to decay, then press **R** again or click **Stop**. Closing the window or quitting normally also finishes the take.
 
 Click the gold **Take 001** label to reveal the file in Finder. **Takes** opens the folder before your first recording. The app creates numbered files such as `~/Music/openPS/openPS Take 001.wav` and never replaces a previous take.
 
@@ -52,9 +52,9 @@ Version 0.8 models the bass and long bridges at eight locations. The strings, so
 
 ### Camera angle
 
-Choose **Side** for the whole instrument or **Front** to face the keys and see the strings from above. You can switch cameras while playing. The angle changes only the picture. The **Listening position** buttons control the sound.
+Choose **Side** for the whole instrument and a separate keyboard with shortcut labels. **Front** hides that keyboard and gives the space to the piano. Click or drag directly on the piano's keys in Front. Strikes near the front edge play louder. Keyboard shortcuts, MIDI playback, recording and pedals work in either view. You can switch cameras while playing. The **Listening position** buttons control the sound.
 
-Held keys light up on the instrument and in the reflection above the keyboard. With the lid open or halfway up, the visible sections of the corresponding strings light up too. The rim, lid and braces hide some strings. The closed lid hides all of them.
+Held keys light up on the instrument and in the reflection above the keyboard. With the lid open or halfway up, each of a note's one, two or three strings lights along its own visible length. The rim, lid, dampers and braces block the light where they cover a wire. The closed lid hides all of the strings.
 
 ### Listening position
 
