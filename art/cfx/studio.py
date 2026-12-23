@@ -102,7 +102,9 @@ def mesh(name,verts,faces,mat,g,bev=0,smooth=True,clean=False):
     bm=bmesh.new();bm.from_mesh(data)
     if clean:
         bmesh.ops.remove_doubles(bm,verts=bm.verts[:],dist=.0000003)
-        bmesh.ops.dissolve_limit(bm,angle_limit=.00035,verts=bm.verts[:],edges=bm.edges[:],use_dissolve_boundaries=True)
+        # Keep the vertices bounding each planar region. Collapsing them
+        # can fold cap triangles back over the face near the drilled ports.
+        bmesh.ops.dissolve_limit(bm,angle_limit=.00035,verts=bm.verts[:],edges=bm.edges[:])
     if smooth:
         for f in bm.faces:f.smooth=True
         for e in bm.edges:

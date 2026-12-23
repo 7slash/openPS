@@ -11,6 +11,20 @@ layout = json.loads((work / "layout.json").read_text())
 pins = json.loads((work / "strings.json").read_text())["pins"]
 
 
+def check_plate_faces(name):
+    # A ray through a folded cap can still hit an upward-facing triangle.
+    # Check the actual tessellation used for shading, including the bevel.
+    data = bpy.data.objects[name].evaluated_get(graph).data
+    data.calc_loop_triangles()
+    top = max(v.co.z for v in data.vertices)
+    bottom = min(v.co.z for v in data.vertices)
+    for t in data.loop_triangles:
+        if t.normal.z < -.999:
+            assert any(data.vertices[i].co.z < top - 1e-6 for i in t.vertices), (name, "top", t.center)
+        elif t.normal.z > .999:
+            assert any(data.vertices[i].co.z > bottom + 1e-6 for i in t.vertices), (name, "bottom", t.center)
+
+
 def check_openings(name, centres):
     obj = bpy.data.objects[name]
     assert not obj.hide_render
@@ -21,6 +35,9 @@ def check_openings(name, centres):
     print(name, len(centres), "unobstructed centres")
     return tree
 
+
+for plate in ("Bell_casting", "Pin_field", "Hitch_table"):
+    check_plate_faces(plate)
 
 check_openings("Pin_field", pins)
 check_openings("Hitch_table", layout["table_drills"])
