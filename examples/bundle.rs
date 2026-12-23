@@ -64,6 +64,7 @@ fn main() -> Result<()> {
     fs::create_dir_all(&dir)?;
     fs::create_dir_all(contents.join("MacOS"))?;
     fs::copy("macos/Info.plist", contents.join("Info.plist"))?;
+    fs::copy("LICENSE", dir.join("LICENSE.txt"))?;
     // A previous build may still be running. Replace its directory entry
     // without truncating executable pages mapped by the existing process.
     let staged = Path::new("target/openPS.new");

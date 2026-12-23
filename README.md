@@ -16,7 +16,8 @@
   <a href="#play">Play</a> ·
   <a href="#physical-modeling">Physical&nbsp;modeling</a> ·
   <a href="#build-and-test">Build&nbsp;and&nbsp;test</a> ·
-  <a href="#documentation">Documentation</a>
+  <a href="#documentation">Documentation</a> ·
+  <a href="#license">License</a>
 </p>
 
 <p align="center">
@@ -145,3 +146,7 @@ The app includes six views of the same [concert grand](art/cfx/README.md), model
 | [Physical model](docs/model.md) | Equations, tuning, calibration and acoustic assumptions |
 | [Research log](docs/research.md) | Sources, listening experiments and reproducible measurements |
 | [Development history](docs/progress.md) | Milestones and the [original simulation audit](docs/audit.md) |
+
+## License
+
+openPS is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). This license covers the entire project, including the source code, documentation, illustrations, 3D models and rendered artwork.
