@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Physical Modeling · openPS</title>
+<style>
+  .model, .model * { box-sizing: border-box }
+  body { margin: 0 }
+  .model {
+    --ink: #252321;
+    --paper: #f5efdf;
+    --red: #be3926;
+    --shade: #d4c8ae;
+    width: min(92%, 1100px);
+    margin: clamp(26px, 5vw, 72px) auto;
+    color: var(--foreground, CanvasText);
+    font: 400 clamp(16px, 1.6vw, 19px)/1.53 system-ui, sans-serif;
+    letter-spacing: -.015em;
+  }
+  .model h1, .model h2 { font: 400 1em/1.06 Georgia, 'Times New Roman', serif; margin: 0; letter-spacing: -.04em }
+  .model h1 { font-size: clamp(38px, 7.6vw, 90px) }
+  .model h2 { font-size: clamp(28px, 3.2vw, 42px); margin: .58em 0 .32em }
+  .model header { border-top: 2px solid; padding-top: 1.1em; margin-bottom: 2.1em }
+  .model header p { max-width: 58ch; margin: 1em 0 0; font-size: 1.1em }
+  .model section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.65em 3.5% }
+  .model article p { margin: 0; max-width: 49ch; text-wrap: pretty; opacity: .84 }
+  .plate { display:block; width:100%; aspect-ratio: 2; background: var(--paper); color:var(--ink) }
+  .model svg { stroke:var(--ink); stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; fill:none }
+  .ivory { fill:var(--paper) } .dark { fill:var(--ink) } .tan { fill:var(--shade) }
+  .felt { fill:var(--red) } .red { stroke:var(--red) } .cut { stroke:var(--paper) }
+  .fine { stroke-width:.9 } .heavy { stroke-width:3 } .etch { fill:url(#etch) }
+  .wood { fill:url(#wood) } .cross { fill:url(#cross) }
+  @media(max-width:680px) {
+    .model section { grid-template-columns: 1fr; gap: 2em }
+    .model header { margin-bottom: 1.6em }
+    .model article p { max-width: none }
+  }
+</style>
+</head>
+<body>
+<main class="model">
+<header>
+  <h1>Physical Modeling</h1>
+  <p>openPS builds every note in real time, from the first touch of felt on steel to the last vibration of the soundboard.</p>
+</header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <pattern id="etch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+    <rect width="4" height="4" class="ivory" stroke="none"/><path d="M1 0V4" stroke-width="1.1"/>
+  </pattern>
+  <pattern id="cross" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+    <rect width="5" height="5" class="tan" stroke="none"/><path d="M1 0V5M0 1H5" stroke-width="1.15"/>
+  </pattern>
+  <pattern id="wood" width="167" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+    <rect width="167" height="23" class="ivory" stroke="none"/>
+    <path d="M0 2Q41 2 65 5T167 2M4 7L54 8M76 9L157 6M38 13Q66 11 96 14T165 12M0 18Q90 14 118 20L167 18M8 21H43" stroke-width=".65" opacity=".62"/>
+  </pattern>
+  <g id="white">
+    <path class="ivory" d="M0 0H47V151Q47 154 44 154H3Q0 154 0 151Z"/>
+    <path class="etch" d="M0 154H47V178H0Z"/><path class="ivory" d="M0 151H47V158H0Z"/>
+    <path class="fine" d="M4 148H42M4 162V174"/>
+  </g>
+  <g id="black">
+    <path class="cross" d="M-12 0L-4 -15H20L12 0V100H-12Z"/>
+    <path class="dark" d="M-4 -15H20V85H-4Z"/>
+    <path class="dark" d="M-4 85H20L12 100H-12Z"/>
+    <path class="cut fine" d="M-1 81V-11H17M-2 85H18M-7 96H9M17 79V48"/>
+  </g>
+  <g id="octave">
+    <use href="#white"/><use href="#white" x="47"/><use href="#white" x="94"/>
+    <use href="#white" x="141"/><use href="#white" x="188"/><use href="#white" x="235"/><use href="#white" x="282"/>
+    <use href="#black" x="43"/><use href="#black" x="98"/><use href="#black" x="182"/>
+    <use href="#black" x="235"/><use href="#black" x="288"/>
+  </g>
+  <g id="hammer">
+    <path class="wood" d="M-570 4H-3V16H-570Z"/>
+    <path class="etch" d="M-570 16H-4L3 21H-570Z"/>
+    <path class="etch" d="M-34 -5Q-66 -72 -34 -94Q-7 -110 22 -94C52 -77 35 -33 19 -3L10 24H-18Z"/>
+    <path class="ivory" d="M-21 -9C-32 -36 -53 -80 -21 -96Q9 -110 31 -91C55 -70 30 -29 19 -3L10 24H-12Z"/>
+    <path class="fine" d="M-24 -24Q-57 -111 17 -97M-18 -19Q-42 -80 -14 -90M31 -44Q47 -84 19 -93M-29 -45L-32 -57"/>
+    <path class="felt" d="M-15 -10C-21 -36 -40 -73 -13 -83C15 -95 39 -74 27 -44L14 -10Z"/>
+    <path class="wood" d="M-10 25L-9 -7C-11 -33 -29 -65 -7 -73C13 -79 26 -65 18 -44L10 -8V25Z"/>
+    <circle cy="10" r="6" class="ivory"/><path d="M-4 12L4 8M-3 14L4 10" class="fine"/>
+  </g>
+  <g id="trio"><path d="M-120 0H670M-120 8H670M-120 16H670"/></g>
+  <g id="pin">
+    <path class="etch" d="M-6 0V-26H6V0Q0 6 -6 0Z"/>
+    <ellipse cy="-26" rx="6" ry="3" class="ivory"/><path d="M3 -21V-3"/>
+  </g>
+  <g id="damper">
+    <path class="felt" d="M-27 0H28V30L18 20L8 30L-2 20L-12 30L-27 20Z"/>
+    <path class="etch" d="M-27 0L-80 -65V-47L-27 20Z"/>
+    <path class="dark" d="M-34 2L-88 -64V-85H-25L31 -18V2Z"/>
+    <path class="cross" d="M-88 -85H-25L31 -18H-34Z"/>
+    <path class="cut fine" d="M-84 -83H-26L26 -20H-32Z M-32 -14H28M-30 -3H17M-38 -16L-84 -72"/>
+    <ellipse cx="-30" cy="-54" rx="7" ry="4" class="ivory"/><path d="M-34 -55l9 2"/>
+  </g>
+</defs>
+</svg>
+<section aria-label="Parts of the piano">
+<article>
+  <svg viewBox="0 0 500 250" class="plate" role="img" aria-label="White key fronts, raised sharps and the strip of red felt behind them">
+    <g transform="matrix(1 -.235 .48 .87 -100 104)">
+      <path class="wood" d="M-100 -33H700V196H-100Z"/>
+      <path class="dark" d="M-100 -115H700V-14H-100Z"/>
+      <path class="cut fine" d="M-100 -20H700M-100 -25H700M-100 -70H700"/>
+      <path class="felt" d="M-100 -14H700V-1H-100Z"/>
+      <use href="#octave" x="-329"/><use href="#octave"/><use href="#octave" x="329"/>
+      <path class="dark" d="M-100 181H700V233H-100Z"/><path class="cut" d="M-100 187H700M-100 213H700"/>
+    </g>
+  </svg>
+  <h2>The action</h2>
+  <p>Try a fast trill. As the hammer rebounds, the repetition lever helps lift it back into position. You can strike again before the wooden key has fully risen.</p>
+</article>
+<article>
+  <svg viewBox="0 0 500 250" class="plate" role="img" aria-label="Cutaway of felt hammer heads on wooden shanks beneath the strings">
+    <path d="M-5 79L510 -9M-5 86L510 -2M-5 93L510 5" class="heavy"/>
+    <g transform="translate(351 120) rotate(-10)">
+      <use href="#hammer" x="110" y="25"/><use href="#hammer" x="55" y="13"/>
+      <use href="#hammer"/><use href="#hammer" x="-55" y="37"/>
+      <use href="#hammer" x="-110" y="74"/><use href="#hammer" x="-165" y="111"/>
+    </g>
+  </svg>
+  <h2>Hammer felt</h2>
+  <p>A gentle touch compresses the soft outer fibers. A harder blow reaches the denser felt beneath, spreading the force across a wider patch of each string.</p>
+</article>
+<article>
+  <svg viewBox="0 0 500 250" class="plate" role="img" aria-label="A close view of the copper winding around a steel bass string">
+    <defs>
+      <pattern id="coil" width="8" height="48" patternUnits="userSpaceOnUse">
+        <rect width="8" height="48" class="felt" stroke="none"/>
+        <path d="M0 0Q10 22 0 48M-8 0Q2 22 -8 48" class="heavy"/>
+        <path d="M5 5L7 13M7 16V20" class="cut"/>
+        <path d="M4 33L0 48M7 34L4 48M8 39L6 48" class="fine"/>
+      </pattern>
+      <g id="wound">
+        <path class="etch" d="M-200 14H800V34H-200Z"/>
+        <path class="ivory" d="M-200 17H800V24H-200Z"/>
+        <path d="M-200 31H800M-200 33H800"/>
+        <path fill="url(#coil)" d="M-200 0H344Q358 19 344 48H-200Z"/>
+        <path d="M-200 3H344M-200 46H344" class="heavy"/>
+        <path d="M351 14L372 14Q380 23 372 34H351Q355 23 351 14Z" class="felt"/>
+        <path d="M356 14Q361 23 356 34M361 14Q366 23 361 34M366 14Q371 23 366 34"/>
+      </g>
+    </defs>
+    <g transform="translate(-40 203) rotate(-23)">
+      <use href="#trio" y="-168"/><use href="#trio" y="-136"/>
+      <use href="#wound" x="-130" y="-47" transform="translate(0 -72) scale(1 .67)"/>
+      <use href="#wound" x="-70" y="-40" transform="translate(0 -17) scale(1 .82)"/>
+      <use href="#wound"/>
+      <use href="#wound" x="40" y="57" transform="scale(1 1.12)"/>
+      <use href="#wound" x="70" y="118" transform="scale(1 1.18)"/>
+    </g>
+  </svg>
+  <h2>Strings in unison</h2>
+  <p>Most keys set three strings ringing together. Each of the 243 wires has its own tension and stiffness. Slight differences in tuning give a held note its gentle pulse.</p>
+</article>
+<article>
+  <svg viewBox="0 0 500 250" class="plate" role="img" aria-label="Strings crossing a maple bridge between two rows of bridge pins">
+    <defs>
+      <g id="bearing">
+        <use href="#pin" y="41"/><use href="#pin" x="15" y="41"/><use href="#pin" x="30" y="41"/>
+        <path d="M-5 -200V34L16 104V330M10 -200V34L31 104V330M25 -200V34L46 104V330" class="heavy"/>
+        <use href="#pin" x="10" y="105"/><use href="#pin" x="25" y="105"/><use href="#pin" x="40" y="105"/>
+      </g>
+    </defs>
+    <g transform="matrix(1 .24 -.48 .86 0 -7)">
+      <path class="wood" d="M-200 -200H800V400H-200Z"/>
+      <path class="felt" d="M-100 -62H720V-32H-100Z"/>
+      <path class="dark" d="M-100 22H750V148H-100Z"/>
+      <path class="etch" d="M-100 20H750V138H-100Z"/>
+      <path class="wood" d="M-100 17H750V116H-100Z"/>
+      <path d="M-100 27H750M-100 109H750M-100 121H750M-100 133H750" class="heavy"/>
+      <use href="#bearing" x="-48"/><use href="#bearing" x="20"/><use href="#bearing" x="88"/>
+      <use href="#bearing" x="156"/><use href="#bearing" x="224"/><use href="#bearing" x="292"/>
+      <use href="#bearing" x="360"/><use href="#bearing" x="428"/><use href="#bearing" x="496"/>
+      <use href="#bearing" x="564"/>
+    </g>
+  </svg>
+  <h2>Sympathetic resonance</h2>
+  <p>Press the sustain pedal and play a single note. As energy travels through the two bridges and the soundboard, strings you never struck begin to ring in sympathy.</p>
+</article>
+<article>
+  <svg viewBox="0 0 500 250" class="plate" role="img" aria-label="Underside of the spruce soundboard with tapered wooden ribs">
+    <defs>
+      <path id="outline" d="M-15 270V63Q-15 16 38 16H269Q346 16 354 68Q373 156 433 162Q484 170 486 205V270Z"/>
+      <clipPath id="panel"><use href="#outline"/></clipPath>
+      <g id="rib">
+        <path class="etch" d="M-14 -8L265 301H281L1 -8Z"/>
+        <path class="ivory" d="M-14 -8L265 301L260 312L-20 -1Z"/>
+        <path class="fine" d="M-7 1L217 249M-3 -1L156 175"/>
+      </g>
+    </defs>
+    <g transform="translate(-16 -30) rotate(-10 250 125)">
+      <use href="#outline" stroke-width="30" class="dark"/>
+      <use href="#outline" stroke-width="18" class="red"/>
+      <use href="#outline" class="wood" stroke-width="6"/>
+      <g clip-path="url(#panel)">
+        <path d="M-80 225L446 -87M-80 281L446 -31M-80 337L446 25M-80 393L446 81M-80 449L446 137" class="fine"/>
+        <use href="#rib" x="-196"/><use href="#rib" x="-144"/><use href="#rib" x="-92"/>
+        <use href="#rib" x="-40"/><use href="#rib" x="12"/><use href="#rib" x="64"/>
+        <use href="#rib" x="116"/><use href="#rib" x="168"/><use href="#rib" x="220"/>
+        <use href="#rib" x="272"/><use href="#rib" x="324"/>
+      </g>
+    </g>
+  </svg>
+  <h2>The soundboard</h2>
+  <p>Spruce bends more easily across the grain than along it. The model follows that uneven flex, from the broad motion of the whole board to smaller vibrations between the ribs.</p>
+</article>
+<article>
+  <svg viewBox="0 0 500 250" class="plate" role="img" aria-label="A raised damper leaves a gap above the strings beside its seated neighbors">
+    <defs>
+      <g id="course"><path d="M-221 -220L193 278M-201 -220L213 278M-181 -220L233 278" class="heavy"/></g>
+    </defs>
+    <g transform="translate(-20 193) rotate(-12)">
+      <use href="#course" x="-168"/><use href="#course" x="-84"/><use href="#course"/>
+      <use href="#course" x="84"/><use href="#course" x="168"/><use href="#course" x="252"/>
+      <use href="#course" x="336"/><use href="#course" x="420"/><use href="#course" x="504"/>
+      <use href="#course" x="588"/><use href="#course" x="672"/>
+      <use href="#damper" x="588"/><use href="#damper" x="504"/><use href="#damper" x="420"/>
+      <use href="#damper" x="336"/><use href="#damper" x="252" y="-42"/>
+      <use href="#damper" x="168"/><use href="#damper" x="84"/><use href="#damper"/>
+    </g>
+  </svg>
+  <h2>Damper release</h2>
+  <p>Let go of a key and gravity brings the damper back down. Its felt settles against each moving wire while the soundboard keeps ringing. The top 20 notes have no dampers at all.</p>
+</article>
+<article>
+  <svg viewBox="0 0 500 250" class="plate" role="img" aria-label="Three polished pedals emerging from the felt-lined pedal box">
+    <defs>
+      <g id="pedal">
+        <path class="dark" d="M-26 -27Q0 -32 26 -27V19H-26Z"/>
+        <path class="felt" d="M-20 -21H20V16H-20Z"/>
+        <path class="etch" d="M-13 2L-37 69Q-54 97 -84 108Q-100 131 -67 137C-39 141 -24 128 -18 109L10 16V3Z"/>
+        <path class="ivory" d="M-13 0L-35 60C-45 81 -67 79 -82 103C-99 129 -45 136 -27 110C-18 97 -26 86 -13 69L12 0Z"/>
+        <path class="fine" d="M-9 2L-31 61Q-34 71 -49 78M-4 2L-21 52M3 5L-16 61M-77 102Q-72 94 -60 89M-79 113Q-59 128 -36 111"/>
+        <path class="dark" d="M7 1L-16 66Q-29 85 -26 96Q-28 112 -43 116Q-31 104 -34 90Q-35 81 -23 64L1 1Z"/>
+        <path class="dark" d="M-74 101Q-58 83 -41 84Q-50 90 -55 99Z"/>
+        <path d="M-85 121Q-60 145 -28 118" class="heavy"/>
+      </g>
+    </defs>
+    <g transform="translate(169 90) skewY(-8)">
+      <path class="dark" d="M-92 -183H-26V-59H-92ZM211 -183H276V-59H211Z"/>
+      <path class="cut fine" d="M-84 -183V-65M-78 -183V-65M217 -183V-65M270 -183V-65"/>
+      <path class="etch" d="M35 -162H44V-48H35ZM88 -162H97V-48H88ZM141 -162H150V-48H141Z"/>
+      <path class="cross" d="M-100 -60L-42 -105H348L290 -60Z"/>
+      <path class="dark" d="M290 -60L348 -105V-8L290 40Z"/>
+      <path class="dark" d="M-100 -60H290V40H-100Z"/>
+      <path class="cut" d="M-99 -56H287L344 -101M-99 -50H287V32H-99M-99 -46H56M-96 -11V25H-60M282 -43V27"/>
+      <circle cx="-65" cy="-13" r="5" class="ivory"/><circle cx="255" cy="-13" r="5" class="ivory"/>
+      <use href="#pedal" x="189"/><use href="#pedal" x="94"/><use href="#pedal"/>
+    </g>
+  </svg>
+  <h2>Three pedals</h2>
+  <p>Half-pedaling lets the felt brush the strings without stopping them. Sostenuto holds just the notes you select, while the soft pedal shifts which strings the hammers strike.</p>
+</article>
+<article>
+  <svg viewBox="0 0 500 250" class="plate" role="img" aria-label="A grand piano in profile with its lid raised and reflected sound spreading outward">
+    <g class="red">
+      <path d="M117 94Q129 83 124 69M131 94Q146 83 139 64M145 94Q164 82 154 60"/>
+      <path d="M412 56Q431 51 438 37M420 66Q445 60 455 42M429 77Q461 71 474 47"/>
+    </g>
+    <path class="dark" d="M100 140H137L130 154L121 217H111L107 156ZM376 144H414L405 156L398 217H388L383 155Z"/>
+    <path class="cut fine" d="M111 155L114 214M387 154L391 214M115 155L117 195"/>
+    <path class="dark" d="M153 148H189L183 203H159L155 195Z"/>
+    <path class="cut" d="M167 151V196H176V151"/>
+    <path class="etch" d="M144 202H178L172 206H144Z"/>
+    <path d="M182 199L232 146M158 197L130 146" class="heavy"/>
+    <circle cx="116" cy="222" r="7" class="etch"/><circle cx="393" cy="222" r="7" class="etch"/>
+    <circle cx="116" cy="222" r="2"/><circle cx="393" cy="222" r="2"/>
+    <path class="dark" d="M47 133H76Q101 133 105 106H415Q444 106 444 125V144L403 151H86L47 144Z"/>
+    <path class="cut" d="M52 137H80Q103 136 109 110H418Q438 110 440 122M91 146H401L439 140"/>
+    <path class="cut fine" d="M110 116H366M396 115Q428 113 433 124V136M438 129V135M126 140H320"/>
+    <path class="wood" d="M106 106L129 97H428L442 111L420 106Z"/>
+    <path class="dark" d="M87 45L91 38L329 13Q343 8 381 27L425 95L418 97L376 31L339 21Z"/>
+    <path class="ivory" d="M91 38L325 13L339 21L87 45Z"/>
+    <path class="dark" d="M337 20L381 28L425 96L355 73Q318 60 262 64L87 45Z"/>
+    <path class="cut fine" d="M96 46L338 23L380 32L416 89M96 47L337 27M245 59L295 55Q331 51 367 69"/>
+    <path class="felt" d="M198 97L259 36L264 36L206 98Z"/>
+    <path class="wood" d="M75 128H45V121H82Z"/>
+    <path class="dark" d="M87 118L73 84H80L95 115ZM41 133H78V127H41Z"/>
+  </svg>
+  <h2>Air &amp; lid</h2>
+  <p>Even with Room at zero, the air inside the grand resonates. Raising the lid changes what escapes and what reflects back. Listen at the bench, over the strings or out in the hall.</p>
+</article>
+</section>
+</main>
+</body>
+</html>
