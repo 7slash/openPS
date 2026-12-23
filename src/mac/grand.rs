@@ -308,6 +308,7 @@ mod tests {
             for (png, _) in bank {
                 let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
                 let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+                assert!(width >= 4160, "preview image in the shipped portrait set");
                 assert_eq!(height * 650, width * [395, 845][camera]);
             }
             for other in [half, open] {
