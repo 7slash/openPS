@@ -9,6 +9,18 @@ if any(n in appviews for n in names):
     exec((src/'instrument.py').read_text())
 for k in appviews:cams[k]=front if k.startswith('front-') else side
 cams.update({
+    'foot':camera('Bass foot',-20,42,1.12,(-.365,.415,.906),.514),
+    'footplan':camera('Shoe plan',0,85,1.64,(-.368,.383,.907),.565),
+    'window':camera('Bass hitch plan',0,89.99,2.43,(-.369,2.396,.89),.995),
+    'below':camera('Bearing seat underside',148,-52,1.26,(-.364,.406,.848),.598),
+    'bench':camera('Inside the piano',-.3,28,2.25,(-.03,.902,.916),1.87),
+    'cheek':camera('Bell returns',42,32,1.88,(.186,1.009,.894),1.12),
+    'bell':camera('Crossing to bell',-38,33,2.75,(-.059,1.886,.921),1.59),
+    'crest':camera('Rear hollow',23,41,1.71,(-.394,2.277,.908),.996),
+    'claw':camera('Looking into the flute',17,27,1.28,(-.375,.411,.914),.642),
+    'iron':camera('Plate from the bench',0,25.8,3.9,(-.024,1.21,.886),2.198),
+    'ledger':camera('Bearing bar',8,38,2.15,(-.142,.571,.906),1.34),
+    'plate':camera('Whole plate',0,89.99,7.45,(0,1.423,.886),2.97),
     'concert':camera('Recital',47,10.5,8.7,(-.132,1.07,.801),3.76),
     'nocturne':camera('Nocturne',61,12.5,9.02,(-.11,1.163,.78),3.78),
     'fall':camera('Keyboard elevation',-9,19,3.1,(-.01,.194,.935),1.99),
@@ -38,7 +50,7 @@ def around(p,m):
 def pose(n):
     lid=n.removeprefix('front-')
     closed=lid in ('shut','cover')
-    bare=n in ('harp','strings','bridge','mechanism','throat','hitch')
+    bare=n in ('window','below','bench','cheek','bell','crest','claw','foot','footplan','iron','ledger','plate','harp','strings','bridge','mechanism','throat','hitch')
     a=0 if closed else 15 if lid=='half' else 32
     hinge=around(pivot,Matrix.Rotation(radians(32-a),4,'Y'))
     fold=around((0,.610,1.0315),Matrix.Rotation(pi,4,'X'))
@@ -58,17 +70,20 @@ def pose(n):
                 o.matrix_world=around(bottom,rot@Matrix.Scale(after.length/before.length,4))@orig[o]
     # Cut the direct ceiling glint in plan views. Keep the side strips on
     # the return edge so the gilding reads as metal in the orthographic view.
-    objects['Cast highlight'].visible_glossy=n not in ('harp','throat','strings','hitch','mechanism')
-    S.view_settings.exposure=-.88 if n in ('harp','hitch','throat','strings','mechanism') else -.17
+    objects['Cast highlight'].visible_glossy=not bare
+    S.view_settings.exposure=-.49 if os.getenv('FOUNDRY')=='gold' else -1.03 if os.getenv('FOUNDRY') else -.88 if bare else -.17
     S.camera=cams[n]
+    if n=='plate':
+        S.camera.data.type='ORTHO';S.camera.data.ortho_scale=2.56
     if n=='harp':
         S.camera.data.type='ORTHO';S.camera.data.ortho_scale=2900*.001
         S.camera.location.y=1.375
     S.render.resolution_x=pixels
-    S.render.resolution_y=round(pixels*(1.68 if n=='harp' else 1.355 if n=='auditorium' else .5725 if n=='catalog' else 1.3 if S.camera==front else 395/650 if n in appviews else .667))
+    S.render.resolution_y=round(pixels*(1.56 if n=='plate' else 1.68 if n=='harp' else 1.355 if n=='auditorium' else .5725 if n=='catalog' else 1.3 if S.camera==front else 395/650 if n in appviews else .667))
     S.render.film_transparent=n in appviews
-    floor.hide_render=n in appviews or n=='underframe'
-    if n=='underframe':
+    floor.hide_render=bool(os.getenv('FOUNDRY')) or n in appviews or n=='underframe'
+    if n in ('underframe','below'):
+        if n=='below':objects['Sweep'].hide_render=True
         softbox('Workbench',(1,1,-2),(0,1,.66),(3.3,2),270,(1,.91,.82),0)
     bpy.context.view_layer.update()
 def marks(n):

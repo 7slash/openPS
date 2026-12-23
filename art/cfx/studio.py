@@ -187,6 +187,10 @@ if os.getenv('RECITAL'):
     exec((src/'recital.py').read_text())
 if os.getenv('CONCERT'):
     exec((src/'concert.py').read_text())
+if os.getenv('FOUNDRY'):
+    assert not os.getenv('SAVE_STUDIO')
+    exec((src/'foundry.py').read_text())
+    foundry()
 for o in S.objects:
     if o.hide_render:o.hide_viewport=True
 exec((src/'views.py').read_text())

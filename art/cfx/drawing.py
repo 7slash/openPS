@@ -53,12 +53,12 @@ def skeleton():
         (179,767,178,785,179,804,7),
         (179,810,183,811,190,810,5),
         (240,804,291,796,337,794,12),
-        (347,793.5,348,793,348.4,782,6),(352.5,644),
-        (352.7,628,359,625,358.8,644,8),(354.7,781),
+        (347,793.5,348,793,348.4,782,6),(352.95,628),
+        (353.1,609,360.2,608,359.7,628,12),(354.7,781),
         (354.5,791,356,793,364,793,5),
         (393,792.6,409,792.4,430,792.5,6),
-        (440,792.6,441.7,791,442,781,6),(445.4,716),
-        (446,703,452,698,451,716,8),(447.7,781),
+        (440,792.6,441.7,791,442,781,6),(446.1,700),
+        (446.6,684,453,684,452.6,700,12),(447.7,781),
         (447.2,790,448,792.7,458,792.9,6),(534,794),
         (536,794,536,802,534,802,6),(457,801),
         (448,801,446.8,802,446.4,814,6),(444.4,868),
@@ -114,3 +114,60 @@ def braid_y(u):
         return 882-141*t+83*t*t-11*t*t*t
     t=(u-352)/182
     return 813-8*t+10*t*t
+
+# The four arms turn down into the tuning field. Split the tracing in an
+# almost straight part of each stem. The loft shares this edge with the bar.
+def stations(web):
+    outline=web[0]
+    heels=[]
+    for name,u,start,end,centre,radius in [
+        ('Return',54,842.5,900,54.4,6.3),
+        ('Bass',170,829,900,165.5,22.4),
+        ('Tenor',350,815,900,347.7,8.6),
+        ('Treble',444,815,900,441.1,8.4),
+    ]:
+        y=xy(u,start)[1]
+        cut=[]
+        new=[]
+        def beyond(p):
+            return p[1]<y and abs(p[0]-xy(u,start)[0])<30*SX
+        for a,b in zip(outline[-1:]+outline[:-1],outline):
+            if beyond(a)!=beyond(b):
+                t=(y-a[1])/(b[1]-a[1])
+                p=(a[0]+(b[0]-a[0])*t,y)
+                cut.append(p[0])
+                new.append(p)
+            if not beyond(b):new.append(b)
+        assert len(cut)==2 and min(cut)<xy(u,start)[0]<max(cut), (name,cut)
+        heels.append(dict(name=name,y=y,left=min(cut),right=max(cut),
+                          front=xy(centre,end)[1],x=xy(centre,end)[0],width=radius*SX))
+        outline=new
+    return [outline,*web[1:]],heels
+
+def ease(t):
+    t=max(0,min(1,t))
+    return t*t*(3-2*t)
+
+def flared_section(stem,t):
+    """Width, datum and crown at a fraction of the travel to the keyboard."""
+    a,b=stem['left'],stem['right']
+    y=stem['y']+(stem['front']-stem['y'])*t
+    bass=stem['name']=='Bass'
+    mid=(a+b)/2
+    x=mid+(stem['x']-mid)*t
+    r=(b-a)/2
+    if bass:
+        r+=(stem['width']-r)*(.54*t+.46*t*t)
+    else:
+        r+=(stem['width']-r)*ease((t-.68)/.32)
+    # Keep the underside clear of the speaking wires near the bar.
+    base=854+62*(1-t)**(5 if bass else 3)+.04*t
+    crown=953.015-88.015*ease((t-.075)/.843)**1.79
+    return x,y,r,base,crown
+
+def flute(stem,t,s):
+    """Depth below the two crests. The channel opens towards the player."""
+    if stem['name']!='Bass':return 0.
+    _,_,_,base,z=flared_section(stem,t)
+    depth=(z-base-5.4)*ease((t-.045)/.53)
+    return depth*max(0,1-abs(s)**(2.25+3.7*ease(t/.64)))**2

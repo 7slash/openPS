@@ -12,10 +12,6 @@ for (nm,a,b,r,k),pin in zip(scale['wires'],scale['pins']):
     cyl((x,y,866),a,.55,'steel','Tuning pins',9)
     cuboid((x,y,878),(4.9,4.9,8.2),'plated pin','Tuning pins',Matrix.Rotation(k*.164,3,'Z'))
     for zz in [863,865,867]:torus((x,y,zz),Z,3.3,.63,'nickel','Tuning pins',10,5)
-    q=V(b)+d*20
-    cyl(V(b)-d*6,q,.53,'steel','Bridge pins',9)
-    cyl(q-V((0,0,24)),q+V((0,0,2.9)),1.44,'nickel','Bridge pins',10)
-    torus(q,Z,1.98,.54,'steel','Bridge pins',12,6)
 for i,(x,y,z,s,w,l) in enumerate(layout['damper_heads']):
     d=V((s*l,l,0))
     for dz,h,mat in [(6.65,10.6,'shadow'),(15.7,9.1,'ebony pore'),(21,1.8,'trim')]:
@@ -26,19 +22,19 @@ for i,(x,y,z,s,w,l) in enumerate(layout['damper_heads']):
         cyl(a,a+V((0,0,.7)),1.23,'graphite','Dampers',9)
 for label,seq in [('Bass saddle',runs[:8]),('Wound bridge',runs[8:22]),('Long bridge',runs[22:])]:
     for dz,w,h,mat in [(-34,31,32,'spruce'),(-12,27,17,'umber'),(-3.8,25,4.6,'graphite')]:
+        if label=='Bass saddle' and mat=='graphite':
+            mat='umber'
+            w=16
         rail([(x,y,z+dz) for _,(x,y,z),_ in seq],w,h,mat,label)
-    rail([(x,y+39,z-5) for _,(x,y,z),_ in seq],21,8,'felt',label)
-for i,j in [(54,152),(188,344),(356,438),(448,536)]:
+    if label=='Long bridge':
+        rail([(x,y+39,z-5) for _,(x,y,z),_ in seq],21,8,'felt',label)
+for i,j in [(58,149),(188,255),(261,344),(356,438),(448,531)]:
     pts=[xy3(u,braid_y(u),870 if i<170 else 860.4) for u in range(i,j+1,2)]
     rail(pts,21,8,'felt','String braid')
 # Separate polished bridge pins with winding tails and individual hitches.
 for (nm,a,b,r,k),pin in zip(scale['wires'],scale['pins']):
     d=(V(b)-V(a)).normalized()
     head=V(b)-d*8
-    end=V(b)+d*(29 if k<8 else 53 if k<22 else 45 if k<46 else 34)
-    cyl(V(b)+d*18,end,.54,'steel','Back scale',9)
-    cyl(end-V((0,0,23)),end+V((0,0,3.5)),1.65,'plated pin','Back scale',12,.4)
-    torus(end,Z,2.13,.52,'steel','Back scale',11,5)
     for pt in (head,head+d*11):
         cyl(pt-V((1.15,0,8)),pt+V((.6,0,4.2)),1.12,'plated pin','Bridge pins',10,.38)
     if k<22:
@@ -61,8 +57,9 @@ for a,b in [(0,8),(8,22),(22,49),(49,67),(67,88)]:
         agraffe.append(q-V((0,0,6)))
         cuboid(q-V((0,0,3.3)),(10.8,8.8,4.9),'gold edge','Agraffes')
         cyl((q.x,q.y,845),(q.x,q.y,z-5),2.8,'fine brass','Agraffes',12)
-    rail(termination,15.2,7,'felt','Duplex felt')
-    rail([p-V((0,0,7)) for p in termination],22,9,'plate','Duplex bearings')
+    if a>=22:
+        rail(termination,15.2,7,'felt','Duplex felt')
+        rail([p-V((0,0,7)) for p in termination],22,9,'plate','Duplex bearings')
     rail(agraffe,8,6,'bronze','Agraffes')
 for i in (0,7,8,11,15,20,21,22,27,33,39,46,52,58,63,68,75,81,87):
     m=V(runs[i][1])

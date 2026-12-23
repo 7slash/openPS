@@ -2,6 +2,14 @@
 
 Use this log to connect a listening observation to its sources, baseline revision, experiment, decision and remaining uncertainty. Keep recordings outside the build. Evidence about the response of one piano does not establish a target level for another.
 
+## 2026-12-22 · Bass foot, hitch table and plate openings
+
+The starting point was `96019d2`. The player supplied a head-on photograph of the installed plate, two gray views of the isolated casting and a marked overhead preview. The isolated views show a forked base where the large bass strut reaches the pin field, a shorter intermediate stay, a diagonal support under the crossing, and an open bass side. The previously supplied overhead photo locates a recessed landing and a row of eight pins in the tail window. The earlier preview had an isolated dark strip and two extra red arcs. The revised felt runs follow the modeled afterlengths. No photograph is embedded in the model.
+
+The [survey](../art/cfx/drawing.py) estimates the flared sections from these views. The shape between visible edges, the bore sizes, the precise height of the ledges and the finish are visual estimates. The gray preview is a lighting aid. There is no assumption about the factory coating. Development used the installed SolidCraft modeling and command-script references and Blender 5.3.1 API documentation for tessellation, section cuts and evaluated meshes.
+
+[Rebuild checks](../art/cfx/CHECKS.md) cover the solid model and the evaluated surface separately. Apple Model I/O and Blender each loaded 18 meshes for the isolated casting, 454 for the uncovered instrument and 539 for the full model. These changes affect the visual representation only.
+
 ## 2026-12-22 · Fallboard reflections and live camera angles
 
 The player's additional photograph shows a clear, darker image of the keys on the vertical panel above the red felt. The previous model shared the desk's satin shader with that panel. The [studio](../art/cfx/studio.py) now gives the fallboard a separate polished black surface with roughness 0.042 and coat roughness 0.027. These are visual choices from the photograph. The picture itself is not part of the assets.

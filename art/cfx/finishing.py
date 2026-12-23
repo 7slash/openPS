@@ -1,15 +1,4 @@
 """Foundry fillets, pressure bars, duplex bearing pins and small hardware."""
-# Bright rolled crest on the entire connected web, including its interior eyes.
-web_obj=objects['Continuous cast plate web']
-web_obj.data.materials.append(materials['gold edge'])
-web_obj.data.materials.append(materials['fine brass'])
-for face in web_obj.data.polygons:
-    z=face.center.z
-    if .9496<z<.9523:face.material_index=1
-    elif .9451<z<=.9496:face.material_index=2
-
-# Raised continuous ribs follow the gently flared profile. The rails are
-# closed in plan, with shared rings at every station including the return.
 def bead(name,knots,r,material,group_name,closed=False,steps=10):
     pts=list(map(V,knots));v=[];faces=[];num=len(pts)
     for i,p in enumerate(pts):
@@ -28,15 +17,6 @@ def bead(name,knots,r,material,group_name,closed=False,steps=10):
     if not closed:
         faces.extend([tuple(range(steps)),tuple(reversed(range(len(v)-steps,len(v))))])
     return mesh(name,v,faces,material,group_name)
-for i,p in enumerate(layout['web']):
-    if (poly_area(p)>0)!=(i==0):p=p[::-1]
-    curvepts=[]
-    for j,(x,y) in enumerate(p):
-        u=V((x,y))-V(p[j-1]);w=V(p[(j+1)%len(p)])-V((x,y))
-        u.normalize();w.normalize()
-        norm=(u+w)/max(.72,1.+u.dot(w))
-        curvepts.append((x-norm.y*5.9,y+norm.x*5.9,952.66))
-    bead('Foundry line %d'%i,curvepts,.84,'gold edge','Cast mouldings',True,8)
 for depth,z,r in [(65,914,1.1),(84,879,2.2),(97,855,2.75)]:
     bead('Liner fillet',[(x,y,z) for x,y in inset(edge,depth)],r,'bronze' if depth<80 else 'gold edge','Case mouldings')
 # These recesses see the soundboard through a deep neck. The sheltered spruce
@@ -54,21 +34,24 @@ def fastener(XY,sz,height):
     torus((x,y,height+4.9),Z,sz*1.1,.98,'bronze','Crown washers',26)
     spin((x,y,height+4.5),Z,[(0,sz),(2.1,sz),(3.4,sz*.8),(4.4,sz*.51),(4.7,sz*.14)],'plated pin','Crown washers',24)
     cuboid((x,y,height+9.3),(sz*1.12,.91,.48),'quenched','Crown washers',Matrix.Rotation(.4,3,'Z'))
-for u,v,r in [(53,894,6.7),(151,893,7.1),(180,893,7.1),(347,894,6.7),(441,894,6.7),
-              (118,345,5.5),(62,76,6.4),(159,54,6.8),(527,797,5.1)]:
-    fastener(xy(u,v),r,953.1)
-for u,v in [(256,436),(345,613),(434,683),(527,893)]:
-    fastener(xy(u,v),6.2,854.2)
-# Raised corner fillets at the triangular shoe. The red braid runs behind it.
-for side in [-1,1]:
-    bead('Bass shoe', [xy3(168+side*(4+14*(j/22)**1.22)-3*j/22,824+69*j/22,952.35) for j in range(23)],1.52,'gold edge','Cast mouldings')
-# Ramp shoulders blend out of the raised web into each bearing pad.
-for u,v,half,depth in [(165,888,15,18),(53,889,4.3,12),(347.5,890,4.1,12),(441,890,4.1,12)]:
-    x,y=xy(u,v)
-    rect_loft('Plate foot',x,y,[(854,2*half*SX+10,depth*5+12,8),
-              (858,2*half*SX+4,depth*5+4,6),(870,2*half*SX,depth*5,5),
-              (897,1.9*half*SX,depth*4.8,5),(912,1.94*half*SX,depth*4.8,5),
-              (921,2*half*SX,depth*5,5)],'plate','Plate feet')
+for u,v,r in [(117.4,345,6.5),(62,76,6.4),(159,54,6.8),(527,797,5.1)]:
+    fastener(xy(u,v),r,953.015-bell_sections(u,v)[0]*bell_sections(u,v)[2])
+# A coved rim supports each washer. Leave the bore visible when the
+# hardware is removed in the foundry view.
+for u,v in layout['studs']:
+    spin(xy3(u,v,854),Z,[(-1,16),(.35,14),(2,10),(3.25,8),(3.25,4.7),(-2,4.7)],
+         'plate','Cast seats',36,True)
+    fastener(xy(u,v),5.45,856.4)
+for u,v in layout['seats']:
+    z=865.4 if u<500 else 854
+    spin(xy3(u,v,z),Z,[(-10,15),(-4.5,16),(-1.5,14.7),(1,13.8),(3.3,12),
+                       (3.75,10.3),(3.75,5.35),(-10,5.35)],'plate','Cast seats',44,True)
+    fastener(xy(u,v),6.1,z+3.28)
+# Low curved thickenings around the two treble buttresses.
+for u,v in [(356.4,615.5),(449.4,689.5)]:
+    spin(xy3(u,v,854),Z,[(-.9,19),(.7,17),(1.8,14.2),(5,11.2),
+                       (9,9.8),(11.5,8),(12.5,4.4)],'plate','Cast seats',36)
+    fastener(xy(u,v),4.6,869.2)
 # A narrow bright arris on each bearing, then the short steel lengths beyond it.
 for start,stop in [(0,8),(8,22),(22,49),(49,67),(67,88)]:
     row=runs[start:stop]
@@ -80,10 +63,6 @@ for start,stop in [(0,8),(8,22),(22,49),(49,67),(67,88)]:
         for v in range(voices):
             loc=q+normal*(v-(voices-1)/2)*3.75
             cyl(loc-V((0,0,3)),loc+V((-.53,.37,6.4)),1.235,'plated pin','Bridge bearing pins',12,.3)
-        at=p+d*(13+(i%2)*5.25)
-        spin(at,Z,[(-21,2.45),(3,2.45),(4.1,2.25),(5.3,1.3)],'plated pin','Hitch row',16)
-        cyl(p,at,.63,'nickel','Hitch row',8)
-        torus(at,Z,2.9,.61,'steel','Hitch row',14,6)
         # Termination ramp and side of the notched cap.
         beam(q-d*7,q+d*4,8.7,2.15,'umber','Cap notches')
         t=V(a)+d*20
@@ -91,13 +70,12 @@ for start,stop in [(0,8),(8,22),(22,49),(49,67),(67,88)]:
             spin(t,Z,[(-9,3.35),(-2,4.25),(1.3,4.25),(2.6,3.75),(3.1,2)],'fine brass','Agraffes',16)
             cyl(t-V((0,0,7)),t+V((0,0,6)),1.45,'nickel','Agraffes',10)
     # The red felt strip lies under the short afterlengths at the hitch bank.
+    if start<22:continue
     strip=[]
     for a,b,_ in row:
         d=(V(b)-V(a)).normalized()
         strip.append(V(b)+d*(31 if start==0 else 54 if start==8 else 45 if start==22 else 34)-V((0,0,4.5)))
     rail(strip,14,6.1,'felt','String braid')
-for u0,u1 in [(55,160),(181,344),(355,438),(449,533)]:
-    bead('Bearing edge',[xy3(u,front_curve(u)+2.8,952.4) for u in range(u0,u1,2)],1.16,'gold edge','Cast mouldings')
 # Socket on the small unmarked cap at the treble end.
 x,y,r=layout['cup']
 spin((x,y,840),Z,[(0,r-6),(3,r-5),(8,r-6),(8,r-9),(2,r-10)],'bronze','Recess',56,True)
@@ -115,30 +93,48 @@ def piano_path(a,b,c,d,z):
 crest=piano_path((161,74),(229,98),(256,211),(281,344),856)
 bead('Crown cove',crest,5.8,'plate','Crown carving')
 bead('Crown bead',[p+V((-3,0,5)) for p in crest],1.64,'gold edge','Crown carving')
-for j in [0,1]:
-    approach=piano_path((161,87+13*j),(221,106+18*j),(249,202+42*j),(269-6*j,327+10*j),862+1.2*j)
-    rail(approach,14.5,8.3,'felt','Hitch lining')
-    # Staggered heads reflect light down the edge of the bell.
-    for i in range(1,45,2):
-        p=approach[i]+V((2.9*j,0,2.4))
-        spin(p,Z,[(-12,2.45),(2.5,2.65),(5.2,2.65),(7,1.9)],'plated pin','Crown pins',16)
-        torus(p,Z,3.1,.52,'nickel','Crown pins',14,6)
-        dest_pt=approach[min(i+1,45)]-V((8.1+6*j,0,2))
-        cyl(p,dest_pt,.61,'steel','Crown pins',7)
-# Bright pin rake along the curved treble termination. Each tail sits between
-# its own two pins instead of sharing a transverse cylinder with its neighbour.
-for i in range(26,88):
-    a,b,voices=runs[i]
-    d=(V(b)-V(a)).normalized()
-    at=V(b)+d*(48 if i<46 else 39)
-    normal=V((d.y,-d.x,0))
-    for j in range(voices):
-        pos=at+normal*((j-1)*3.5)+d*(9.1*j)
-        cyl(pos-V((0,0,14)),pos+V((0,0,9.3)),1.92,'plated pin','Duplex hitch',12,.25)
-        cyl(pos+V((0,0,9.3)),pos+V((0,0,9.65)),1.52,'steel','Duplex hitch',12)
-        cyl(pos+V((0,0,3)),pos-d*(19+8.85*j),.48,'steel','Duplex hitch',8)
-# Duplex mute near the bass corner and small wear plate under the prop.
-rail([xy3(x,150-(x-101)*.26,882) for x in range(101,144,3)],10,6,'felt','Bass backing')
+# Every tail now arrives at its own bored seat. Use the same coordinates
+# as the CAD sketches so the felt and hitch heads cannot drift off the wires.
+holes=layout['bass_drills']+layout['table_drills']+layout['bell_drills']
+assert len(holes)==len(scale['wires'])==243
+singles=[];wound=[]
+for (x,y,r),(_,a,b,_,k) in zip(holes,scale['wires']):
+    bass=k<22
+    floor_z=848 if 22<=k<45 else 854
+    top=872 if bass else 869
+    end=V((x,y,top))
+    start=V(b)
+    direction=(end-start).normalized()
+    normal=V((direction.y,-direction.x,0)).normalized()
+    tangent=end+normal*(r+.25)
+    gauge=.77 if bass else .47
+    cyl(start,tangent,gauge,'nickel' if bass else 'steel','Hitch tails',10)
+    if bass:
+        (singles if k<8 else wound).append((start,end))
+    cyl((x,y,floor_z-10),end+V((0,0,6)),r-.15,'plated pin','Duplex hitch',16,.42)
+    torus(end,Z,r+.18,gauge,'steel','Duplex hitch',18,6)
+    cyl(end-normal*(r+.2),end-direction*13-normal*.9,gauge,'nickel','Hitch tails',9)
+for bank in (singles,wound):
+    for t,width in [(.88,14),(.075 if bank is singles else .22,13)]:
+        pts=[a.lerp(b,t)-V((0,0,3.7)) for a,b in bank]
+        pts[0]+=(pts[0]-pts[1]).normalized()*(41 if bank is singles else 11)
+        pts[-1]+=(pts[-1]-pts[-2]).normalized()*(46 if bank is singles else 14)
+        rail(pts,width,6.2,'felt','Hitch lining')
+        if t>.5:
+            rail([p-V((0,0,9.5)) for p in pts],width+5,14.1,'plate','Duplex bearings')
+# Rolled lip on the high ledge. The top of the roll follows the change
+# in level at the rear of the window, including the two rounded shoulders.
+eye=layout['web'][1]
+if poly_area(eye)>0:eye=eye[::-1]
+border=[]
+for i,p in enumerate(eye):
+    a=(V(p)-V(eye[i-1])).normalized()
+    b=(V(eye[(i+1)%len(eye)])-V(p)).normalized()
+    v=V(p)+V((-(a.y+b.y),a.x+b.x))*3.8
+    up,_,h=bell_sections(*survey(*v))
+    border.append((*v,952.71-up*h))
+bead('Bass window arris',border,1.35,'plate','Cast seats',True,12)
+# Small wear plate under the prop.
 for y in [744,796]:
     for x in [660,699]:
         cyl((x,y,947.5),(x,y,950.1),3.2,'bronze','Stay',20,.56)

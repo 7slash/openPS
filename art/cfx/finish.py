@@ -5,7 +5,7 @@ def sample(points,u):
             t=(u-a[0])/(b[0]-a[0])
             return tuple(p+t*(q-p) for p,q in zip(a[1:],b[1:]))
     return points[-1][1:]
-bass=[(0,101,105),(7,136,99),(8,159,146),(11,195,172),(14,217,212),
+bass=[(0,105,144),(7,135,134),(8,159,146),(11,195,172),(14,217,212),
       (17,234,263),(19,245,310),(21,253,362)]
 discant=[(22,109,202),(25,128,249),(30,153,311),(34,171,363),
          (38,197,413),(44,244,502),(49,284,565),
@@ -34,13 +34,15 @@ for k in range(88):
         # Three staggered rows of tuning pins either side of each break.
         q=u+gap/SX
         if k<22:
-            q=60+(q-57)*.8
+            q=61.6+(q-57)*.784
         elif k<50:
             q=192+(q-183)*.92
         elif k<67:
             q=360+(q-359)*.958
         else:
             q=451+(q-452)*.951
+        # Leave the narrow central stay its own aisle between courses.
+        if 31<=k<=36:q+=(-1 if k<35 else 1)*(2-abs(k-34.5)*.62)
         f=braid_y(q)
         yy=min(896,f+(12 if k<22 else 15)+i*4.8)
         if k<8:yy=886+(k%2)*5

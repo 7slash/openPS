@@ -21,16 +21,20 @@ def box(n,mat,x,y,z,w,d,h,b=1.4,g='Cabinet'):
 def rod(n,mat,a,b,r,bev=.6,g='Hardware',r2=None):
     lng=dist(a,b)
     cmd('solid.cylinder' if r2 is None else 'solid.cone',**add(n,mat,bev,g),base=a,axis=[(v-u)/lng for u,v in zip(a,b)],height=lng,radius=r,**({} if r2 is None else {'top_radius':r2}))
-def profile(n,points,plane,z,holes=()):
+def profile(n,points,plane,z,holes=(),bores=()):
     a=n+'_plan'
     cmd('sketch.create',name=a,plane=plane,**({'offset':z} if z else {}))
     count=0
     for path in [points,*holes]:
+        if not path:continue
         pts=[[round(x,4),round(y,4)] for x,y in path]
         assert len(set(map(tuple,pts)))==len(pts),a
         cmd('sketch.line',points=pts,closed=True,infer=False)
         count+=len(pts)
-    cmd('sketch.constraint.fix',entities=['l'+str(i+1) for i in range(count)])
+    for x,y,r in bores:
+        cmd('sketch.circle.center',center=[x,y],radius=r)
+    cmd('sketch.constraint.fix',entities=(['l'+str(i+1) for i in range(count)]+
+                                         ['c'+str(i+1) for i in range(len(bores))]))
     sketches.append((a,len(commands)))
     cmd('sketch.solve')
     cmd('sketch.finish')

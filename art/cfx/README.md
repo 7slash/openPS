@@ -1,8 +1,8 @@
-# Concert grand · second visual study
+# Concert grand · casting study
 
 Open [Concert-Grand.sc](Concert-Grand.sc) in SolidCraft for the editable assembly. All dimensions are in millimetres and the player sits at negative Y. The case has a full-length curved rim, split lid, 88 keys, solid crowned music desk, plate, strings, pins, damper heads, pedal lyre and double casters. The case and plate are unbranded.
 
-For the finished surfaces, use the Blender scene. It reads the exported solids, rounds the casting sections, reconstructs string and tuning hardware from the same coordinates, and adds procedural wood, lacquer, metal and key surfaces. The saved scene opens on the studio camera. The two USDZ files carry simpler materials for portable inspection. The plate study removes the lid, prop assembly and music desk. The review commands below leave the application assets alone.
+For the finished surfaces, use the Blender scene. It reads the exported solids, rounds the casting sections, reconstructs string and tuning hardware from the same coordinates, and adds procedural wood, lacquer, metal and key surfaces. The saved scene opens on the studio camera. The three USDZ files carry simpler materials for portable inspection. The plate study removes the lid, prop assembly and music desk. Bare-Casting.usdz isolates the frame in neutral gray. The review commands below leave the application assets alone.
 
 ## Rebuild the review
 
@@ -18,7 +18,8 @@ CONCERT=1 TAG=recital- sh art/cfx/render.sh 8 concert,keys,nocturne,rack 1680 24
 TAG=other- sh art/cfx/render.sh 8 detail,player,lyre,pedals,side,back,cover,castor,underframe 1500 19
 TAG=other- sh art/cfx/render.sh 8 hitch,high,strings 1740 24
 SAVE_STUDIO=1 TAG=plan- sh art/cfx/render.sh 8 harp 1540 27
-for mode in 0 1; do
+blender -b --factory-startup dist/cfx2/Concert-Grand.blend --python-exit-code 1 -P art/cfx/check_casting.py
+for mode in 0 1 2; do
   PLATE_STUDY=$mode blender -b --factory-startup dist/cfx2/Concert-Grand.blend --python-exit-code 1 -P art/cfx/portable.py
 done
 python3 art/cfx/gallery.py
@@ -29,6 +30,17 @@ Open Gallery.html locally. Arrow keys cycle between views and a click expands a 
 
 The overhead and casting studies remove the lid and desk. The elevated front view removes just the music desk. The closed view folds the front leaf forward and stows the prop and desk. The underside camera removes the floor and adds a work light, so render it last in a batch. See [checks and limitations](CHECKS.md) and the [reference log](../../docs/research.md).
 
+
+## Inspecting the casting
+
+For a quick check after a stage 8 build, these commands make small inspection views. Run the underside last because it adds a work light and removes the shadow plane.
+
+```sh
+SAVE_STUDIO=1 TAG=check-corner- sh art/cfx/render.sh 8 window,crest 970 8
+FOUNDRY=1 TAG=survey- sh art/cfx/render.sh 8 iron,plate,claw,window,below 940 7
+```
+
+The survey grid in drawing.py defines the outline and the section equations. interior.py samples those sections for SolidCraft. shoes.py uses the same sections for the rolled upper frame, splits the crown at the root of the bass foot, and cuts the five fixing holes. bell.py brings the braces down onto the bell. The lists of pin and hitch locations drive both the bores and the hardware. check_casting.py checks the evaluated surfaces in the saved scene.
 
 ## Application portraits
 

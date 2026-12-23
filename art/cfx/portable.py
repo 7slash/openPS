@@ -3,13 +3,22 @@ from pathlib import Path
 import bpy,zipfile,os
 from mathutils import Vector
 study=os.getenv('PLATE_STUDY')=='1'
-out=Path.cwd()/'dist/cfx2'/('Plate-Study.usdz' if study else 'Concert-Grand.usdz')
+bare=os.getenv('PLATE_STUDY')=='2'
+if bare:
+    exec(Path('art/cfx/foundry.py').read_text())
+    iron=bpy.data.materials.new('Bare iron')
+    iron.diffuse_color=(.225,.233,.245,1)
+    iron.metallic=.52
+    iron.roughness=.36
+out=Path.cwd()/'dist/cfx2'/('Bare-Casting.usdz' if bare else 'Plate-Study.usdz' if study else 'Concert-Grand.usdz')
 omit={'Reflection cards','Studio','Cameras'}
 if study:omit.update({'Lid','Lid trim','Music_desk','Stay'})
 for o in list(bpy.context.scene.objects):
     if (o.type!='MESH' or o.hide_render or o.hide_viewport or
-        any(c.name in omit for c in o.users_collection)):
+        any(c.name in omit for c in o.users_collection) or (bare and not casting_part(o))):
         bpy.data.objects.remove(o,do_unlink=True)
+    elif bare:
+        for slot in o.material_slots:slot.material=iron
 # Quick Look uses its own environment lighting. Retain a portable PBR surface.
 for m in bpy.data.materials:
     if not m.node_tree:continue
@@ -26,7 +35,7 @@ for o in bpy.context.scene.objects:
     o.location.y-=1.375
 bpy.context.view_layer.update()
 count=len(bpy.context.scene.objects)
-assert count>250
+assert count>(8 if bare else 250)
 params=dict(filepath=str(out),check_existing=False,export_cameras=False,export_lights=False,
             export_custom_properties=False,convert_world_material=False,allow_unicode=False,
             export_uvmaps=False,export_mesh_colors=False,convert_orientation=True,
@@ -44,6 +53,10 @@ coords=[o.matrix_world@Vector(corner) for o in meshes for corner in o.bound_box]
 size=[max(c[i] for c in coords)-min(c[i] for c in coords) for i in range(3)]
 print('Round trip',count,len(meshes),size,'materials',len(bpy.data.materials),flush=True)
 assert len(meshes)==count
-assert 1.59<size[0]<1.66 and 2.749<size[1]<2.76
-assert (1.0<size[2]<1.05) if study else (1.85<size[2]<1.93)
-assert len(bpy.data.materials)>=14
+if bare:
+    assert 1.4<size[0]<1.56 and 2.35<size[1]<2.56 and .13<size[2]<.17
+    assert all(o.data.materials for o in meshes)
+else:
+    assert 1.59<size[0]<1.66 and 2.749<size[1]<2.76
+    assert (1.0<size[2]<1.05) if study else (1.85<size[2]<1.93)
+    assert len(bpy.data.materials)>=14

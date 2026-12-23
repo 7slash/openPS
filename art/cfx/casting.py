@@ -1,6 +1,8 @@
 """Cast shoulders, rolled ports and bearing seats on the surveyed concert plate."""
 from mathutils.geometry import tessellate_polygon
 exec(compile((src/'drawing.py').read_text(),str(src/'drawing.py'),'exec'))
+exec(compile((src/'shoes.py').read_text(),str(src/'shoes.py'),'exec'))
+exec(compile((src/'bell.py').read_text(),str(src/'bell.py'),'exec'))
 scale=json.loads((work/'strings.json').read_text())
 runs=scale['runs']
 edge=meta['edge']
@@ -25,6 +27,7 @@ def rolled_outline(name,outline,section,mat,groupname):
     for i,p in enumerate(outline):
         loop=p if (poly_area(p)>0)==(i==0) else p[::-1]
         loops.append([V((x,y,0)) for x,y in loop])
+    ends=seams(loops[0])
     basis_xy=[]
     for loop in loops:
         knots=[]
@@ -32,7 +35,35 @@ def rolled_outline(name,outline,section,mat,groupname):
             a=(w-loop[i-1]).normalized();b=(loop[(i+1)%len(loop)]-w).normalized()
             m=(a+b)/max(1.+a.dot(b),.72)
             knots.append(V((-m.y,m.x,0)))
-        basis_xy.append(knots)
+        # At tight round ends a full-width bevel would fold back across
+        # itself. Reduce its width with the local radius of curvature.
+        widths=[]
+        for i,point in enumerate(loop):
+            d=point-loop[i-1]
+            contraction=(knots[i-1]-knots[i]).dot(d)
+            widths.append(min(1.,.78*d.length_squared/(6.7*max(1.e-9,contraction))))
+        limits=[min(f,widths[(i+1)%len(loop)]) for i,f in enumerate(widths)]
+        # The two sides of a narrow rib can belong to different loops.
+        # Leave a crown between them even alongside the small bass eye.
+        for i,w in enumerate(loop):
+            u,v=survey(w.x,w.y)
+            if 330<u<385 and 600<v<665:
+                limits[i]=min(limits[i],.35+.65*ease((v-627)/38))
+            if u>420 and v<742:
+                limits[i]=min(limits[i],.40+.60*ease((v-714)/28))
+            for other in loops:
+                if other is loop:continue
+                for a,b in zip(other[-1:]+other[:-1],other):
+                    d=b-a
+                    h=max(0,min(1,(w-a).dot(d)/d.length_squared))
+                    clearance=(w-a-d*h).length
+                    limits[i]=min(limits[i],.425*clearance/6.7)
+        for step in range(3):
+            limits=[min(f,.22+.5*(limits[i-1]+limits[(i+1)%len(loop)])) for i,f in enumerate(limits)]
+        basis_xy.append([v*f for v,f in zip(knots,limits)])
+    for i in ends:
+        basis_xy[0][i]=V((1,0,0))
+        basis_xy[0][(i+1)%len(loops[0])]=V((-1,0,0))
     verts=[];faces=[]
     per=sum(map(len,loops))
     for level,(t,z) in enumerate(section):
@@ -43,6 +74,7 @@ def rolled_outline(name,outline,section,mat,groupname):
             j=len(verts);verts.extend(points)
             if level:
                 for k in range(len(points)):
+                    if loop is loops[0] and k in ends:continue
                     a=j+k;b=j+(k+1)%len(points)
                     faces.append((a-per,b-per,b,a))
         if level in (0,len(section)-1):
@@ -50,13 +82,18 @@ def rolled_outline(name,outline,section,mat,groupname):
                 a+=level*per;b+=level*per;c+=level*per
                 if ((verts[b]-verts[a]).cross(verts[c]-verts[a]).z>0)==(level==0):a,b=b,a
                 faces.append((a,b,c))
+    for i,stem in ends.items():
+        def wall(k):return [j*per+k%len(loops[0]) for j in range(len(section))]
+        sweep_return(verts,faces,section,wall(i),wall(i+1),stem)
+        objects[stem['name']+'_foot'].hide_render=True
     return mesh(name,verts,faces,mat,groupname)
 # The neck broadens into each arm as a single surface. No separate bars at the X.
 objects['Cast_frame'].hide_render=True
 section=[(2.6,916),(.7,916.75),(0,918.6),(0,945)]
 section.extend((5.55*(1-cos(j*pi/18)),945+7.9*sin(j*pi/18)) for j in range(1,10))
 section.extend([(6.2,953.0),(6.7,953.015)])
-rolled_outline('Continuous cast plate web',layout['web'],section,'plate','Harp')
+blend_bell(rolled_outline('Continuous cast plate web',layout['web'],section,'plate','Harp'))
+drill_heels(objects['Continuous cast plate web'])
 # Perimeter lip, visible liner and string bedding.
 for d,z,w,h,m in [(65,900,2.4,3,'umber'),(64,985,2,1.6,'umber'),(64,972,1.4,1.8,'umber'),
                   (76,879,7,4,'plate'),(86,858,12,10,'plate'),(93,856,5,4,'gold edge')]:
@@ -68,11 +105,10 @@ def bolt(p,r=8,g='Cap screws',brass=False):
     torus(p+V((0,0,2.5)),Z,r*1.08,.72,'bronze',g,22,6)
     cyl(p+V((0,0,2)),p+V((0,0,6)),r,'fine brass' if brass else 'plated pin',g,12,1.2)
     cuboid(p+V((0,0,6.18)),(r*1.5,r*.175,.4),'quenched',g,Matrix.Rotation(.54,3,'Z'))
-for u,v,r in layout['lands']:
-    x,y=xy(u,v)
-    if v>=890 or v<90:bolt((x,y,952.8),7.75)
-    spin((x,y,854),Z,[(0,1.1*r*SX),(5,r*SX),(31,.72*r*SX),(55,.78*r*SX),(62,r*SX*.9)],'plate','Cast feet',28)
-bolt(xy3(117.4,345,953),6.5)
+# The sloped web contains its own returns. Keep the end wall at the
+# treble edge where the raised rail wraps around the tuning field.
+for i in range(1,len(layout['buttresses'])):
+    objects['Abutment_%02d'%i].hide_render=True
 # Number and placement follow the full-height reference. Rolled lips turn down
 # into deep, shaded mouths with the grain of the soundboard visible below.
 for i,(x,y,r) in enumerate(layout['ports']):
@@ -89,11 +125,27 @@ torus((x,y,862.5),Z,r+4,1,'gold edge','Recess',64)
 cyl((x,y,838),(x,y,845),r-4,'umber','Recess',64,1.4)
 for j,p in enumerate(inset(edge,74)):
     if j in (1,7,13,19,26,32,40,49,57,65,73,82,89,95,101,107):bolt((*p,881),6.2)
-for u,v in [(51,895),(149,895),(181,895),(349,895),(440,895),(530,895),(258,437),(345,613),(435,683)]:
-    if u in (149,181,349,440):continue
-    bolt(xy3(u,v,854),6.7)
-rail([xy3(i,901,855) for i in (49,538)],8,9,'plate','Front casting')
+# A continuous raised front rail receives the low ends of the feet.
+rail([xy3(i,901,860) for i in (47,538)],10,15,'plate','Front casting')
 rail([xy3(i,905,853) for i in (49,538)],7,9,'felt','Front casting')
+# At the high end the raised rail hooks around to the curved flange.
+def end_wall():
+    p=[]
+    for i in range(75):
+        t=i/74
+        v=750+150*t
+        height=865+88*ease((v-750)/46)*(1-ease((v-802)/90))
+        p.append((xy(534,v)[1],height))
+    p.extend([(p[-1][0],852),(p[0][0],852)])
+    n=len(p)
+    v=[(xy(534,800)[0]+d,y,z) for d in [-8,8] for y,z in p]
+    faces=[tuple(range(n)),tuple(reversed(range(n,2*n)))]
+    for i in range(n):
+        j=(i+1)%n
+        faces.append((i,n+i,n+j,j))
+    mesh('Treble wall',v,[f[::-1] for f in faces],'plate','Bearing piers',3.2)
+end_wall()
+arch_stay()
 for n in ('stringwork',):
     f=src/(n+'.py')
     exec(compile(f.read_text(),str(f),'exec'))
