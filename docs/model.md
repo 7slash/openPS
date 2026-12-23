@@ -1,19 +1,23 @@
-# Concert grand model
+# Physical model
 
-The reference instrument is the 2022 Yamaha CFX, an 88-key, 2.75 m by 1.60 m concert grand with a European spruce board, maple bridge, walnut and felt hammers, and three pedals. Yamaha's [construction overview](https://usa.yamaha.com/musical-instruments/pianos/products/grand-pianos/cfx-02/index.html) and [launch specifications](https://www.yamaha.com/ja/news_release/2022/22030201/) inform that choice. No recording, impulse response, vendor software, vendor logo or complete factory scale is included. Assume an individual instrument would need to be measured and voiced before claiming a match.
+[openPS](../README.md) · [Solver](#what-the-solver-computes) · [Measurements](#how-to-read-the-measurements) · [Recording](#capturing-the-live-signal) · [Limits](#how-to-judge-progress)
+
+openPS calculates the sound of an 88-key concert grand. The reference instrument is the 2022 Yamaha CFX. It is 2.75 m long and 1.60 m wide. It has a European spruce soundboard, a maple bridge, walnut and felt hammers, and three pedals.
+
+Yamaha gives the instrument data in its [construction overview](https://usa.yamaha.com/musical-instruments/pianos/products/grand-pianos/cfx-02/index.html) and [launch specifications](https://www.yamaha.com/ja/news_release/2022/22030201/). The model uses estimates for dimensions and properties that these documents do not specify. It does not contain a complete factory scale, recorded notes, or impulse responses.
 
 ## Simulation plan
 
-| Subsystem | Real-time representation for v0.8 | Higher fidelity target |
-|---|---|---|
-| Finger, key and action | Final key dip, fingertip and keybed momentum, hammer flight and shank flex, backcheck, repetition lever and jack reset | Measured leverage and friction, motion before let-off and touch style |
-| Felt and hammer head | Growing contact area, nonlinear compression, relaxation per wire, common compliant backing and shifted action | Measured per-hammer hysteresis, groove profiles and wear |
-| String scale | Wound bass, steel treble, 1 to 3 independent wires, stretched tuning, stiff transverse modes with individual losses, up to four longitudinal modes where audible | Actual bearing lengths, gauges, wrap, tensions, partial decays, higher longitudinal modes, both polarizations throughout the spectrum, measured front and rear duplex lengths and mobility and fully coupled tension modulation |
-| Dampers and pedals | Moving heads, intermittent contact per wire, release velocity, linkage travel, half pedal, sostenuto and soft shift | Measured felt parameters, backlash, explicit shift and latch geometry |
-| Bridges and case | Eight points along two bridges, orthotropic plate, local rib modes, frame and keybed, bridge rocking | Measured geometry, admittance at every string, prestress, frame, posts and floor coupling |
-| Air, lid and room | Eight coupled air modes, lid images, edge paths, three stereo pickups and optional room | Measured directivity, full diffraction and exterior pressure field, listener and microphone response |
+The same engine calculates live and offline sound at 48 kHz. One frame contains one sample for each stereo channel.
 
-This separates the computationally small vibrating subsystems from the desktop host. The rate is 48 kHz. An offline render and live playback must exercise the same sample generator. The practical criterion for each approximation is what it changes in a recording, including attacks, tuning across the compass, partial decay and how notes interact under the pedals.
+| Part | Model | Data necessary for a more accurate model |
+|---|---|---|
+| Action | Key travel, stops, hammer flight, shank flexure, backcheck, repetition lever, and jack | Lever ratios, friction, and finger motion before let-off |
+| Hammer felt | Variable contact area, compression, relaxation, grooves, and common support | Force history and wear for each hammer |
+| Strings | Wound bass wires, plain steel wires, stretch tuning, and vibration in three directions | Lengths, diameters, winding, tension, and losses for each wire |
+| Pedals and dampers | Linkage motion, intermittent contact, partial sustain, sostenuto, and hammer shift | Felt properties, clearances, and latch geometry |
+| Structure | Two bridges, soundboard, ribs, frame, case, and keybed | Bridge mobility, initial stress, posts, and floor coupling |
+| Air | Air pressure under the lid, reflections, three receiver pairs, and optional room | Directional radiation, diffraction, and receiver response |
 
 ## Physical references
 
@@ -23,75 +27,326 @@ This separates the computationally small vibrating subsystems from the desktop h
 - [Weinreich, coupled motion of piano strings](https://www.speech.kth.se/music/5_lectures/weinreic/motion.html) for unisons, polarization and aftersound.
 - [Bank & Sujbert, longitudinal string vibrations](https://doi.org/10.1121/1.1868212) for the relationship between transverse motion and extra partials.
 
-## What changed after the audit
+## What changed in version 0.8
 
-The [0.7 audit](audit.md) describes the previous engine. Version 0.8 addresses all six priorities with reduced physical models. The measured differences below come from the same test notes before and after the changes. The acoustic CFX references remain listening and calibration guides. Neither the app nor the tests load them.
+In openPS 0.7, some notes became quiet and then grew louder again while the player held the key down. The [review of the version 0.7 sound model](audit.md) measured this effect by holding each key from C4 to C7 for five seconds. In 14 of the 37 notes, the level rose by at least 6 dB after an initial decrease.
+
+The review also examined how vibration travels from the strings to the soundboard. In version 0.7, all the strings transferred their vertical forces to the soundboard through only two points. This made it difficult to reproduce differences between notes at different positions along a bridge.
+
+Version 0.8 uses eight points across the two bridges. It also changes how the wires vibrate together and how the soundboard radiates sound. The hammer contact area now increases with pressure. The action continues to move between rapid strikes. Each damper can lose contact with an individual wire.
+
+When the developers [repeated the five-second test](#touch-and-sustain-in-strings) with version 0.8, only 4 of the 37 notes showed the same increase.
 
 ## What the solver computes
 
-**Action.** For velocity u normalized to 0–1 after the input curve, the reference speed near escapement is 0.24 + 4.9u^1.55 + 0.88u⁵ m/s up through MIDI 39. It transitions linearly by key to 0.24 + 3.6u^1.62 + 2.94u^5.8 m/s at MIDI 60 and above. Apply the [register adjustment](#touch-across-the-keyboard) to the speed above 0.24 m/s. For the lighter midrange head, multiply by 1 + (1/√r − 1)(1 − u²), with r the effective mass relative to the reference scale. This keeps kinetic energy similar for quiet playing while preserving the top speed. The 6.78 m/s maximum is close to the 6.8 m/s struck touch reported by Goebl and colleagues. The shape of the mapping is a voicing choice. Soft pedal reduces the hammer speed after this calculation. Most of the extra speed is near the top of the range. At hard strikes the key can bottom several milliseconds before the hammer hits. At low speeds the string can sound first. The action model integrates the remaining key travel, bottoming and return. After let-off, a separate hammer mass flies under gravity and the sum of all contacting string forces. Repeated notes keep the wire motion and, while the action is still moving, retain shank flex, felt relaxation and keybed reaction. A backcheck catches a returning hammer around 15 mm from the wires. A spring supports the roller as the key rises and the jack resets after partial return. The catch position is an estimate from [grand action regulation](https://kawaius.com/wp-content/uploads/2019/04/Kawai-Grand-Piano-Regulation-Manual.pdf#page=20). A retrigger before reset incurs a small delay. A delayed component of the key stop approximates fingertip momentum. MIDI gives no direct observation of finger contact before let-off. A restrike starts outside the nearest moving string so it cannot preload the felt artificially. Two relaxation stages spread the key-stop reaction over time. Two damped bending modes contribute to the position, speed and effective inverse mass at the contact. Their reference frequencies of 250 and 650 Hz are based on [Askenfelt and Jansson’s hammer motion measurements](https://www.speech.kth.se/qpsr/1991/1991_32_4_019-034.pdf). They scale with the inverse square root of estimated hammer mass. Both receive the actual reaction impulse after the contact work limit. Their restoring accelerations contribute to the sound of the action alongside a low-pass path from the contact force. The impulse response of the keybed and casing produces a [broadband impact](https://www.sciencedirect.com/science/article/pii/S0003682X0600137X) alongside the tonal vibration. No recorded transient or noise generator is used. The timing of key and hammer motion still uses an estimated let-off distance and leverage. [Goebl, Bresin and Galembo](https://iwk.mdw.ac.at/goebl/papers/Goebl-Bresin-Galembo_JASA2005_PianoAction.pdf) describe how timing varies with touch and speed.
+A key moves the hammer. The hammer compresses the felt against one or more wires. The wires apply forces to the bridge and the front support. The supports move and change the motion of the wires.
 
-**Wooden keys.** Each lever can flex independently of the keybed. [Askenfelt’s transient measurements](https://www.speech.kth.se/qpsr/1993/1993_34_4_015-022.pdf) inform the three low modes near 290, 445 and 914 Hz and the extra damping as the hammer is caught. Two upper bending modes, the influence of balance weights and the shorter front arm of raised keys are estimates. The finger sets the two low modes in motion. The cushioned stop and catch transfer momentum to the lever at different points. Its sound travels with the case to each pickup and the room. This radiation estimate does not feed energy back into the strings.
+The soundboard moves air under the lid. The air pressure also applies force to the soundboard. The receivers combine sound from the board, frame, and action. External room reflections change only the output.
 
-**Keybed.** The front key stops and the reaction of the hammer shanks now excite two different lines across a shallow wooden plate. The rear rail feels the load through a yielding flange. The shank and its mount follow the reaction in two stages, closing 13% and 15% of their respective load gaps per frame. Their difference drives a brief pulse alongside slower loading and shank bending. This removes the direct path from the wire impact into the keybed that gave the start of each note a second knock. The rear rail transfers 54% of its estimated load through the brackets into the bed. The key stops retain their full front-rail load. Seventy bending modes span fourteen orders along the keyboard and five from front to back. Each pickup senses the panel and its front edge. The geometry, mount stiffness, damping and transfer gains are estimates. This is a one-way path into the case sound. It follows the distinction between structure-borne and string-borne transients in [Askenfelt’s observations](https://www.speech.kth.se/qpsr/1993/1993_34_4_015-022.pdf). The model derives the excitation from the running contact and action solvers, including any rebound or late catch.
+### Key velocity and hammer speed
 
-**Contact.** The pressure patch widens with compression. A one-frame lag interpolates between two Gaussian profiles with standard deviations of 1.6 and 4 mm at a 10 g hammer mass, scaled with the square root of mass. Between MIDI 38 and 56, the estimated effective mass falls to 81% of the reference and the contact widths gain a factor of 1.12, nearly offsetting the change from mass. Both ratios return to unity between MIDI 75 and 92. In this part of the scale the hammer strikes up to 8% farther from the front bearing. Displacement, velocity, inverse mass and impulse all use the same projection for that frame. The solver sums its modal displacements and velocities at the patch, then calculates positive compression between the hammer and the moving wire. The compression law combines a soft surface layer with quadratic, cubic and quartic hardening terms and a decaying memory of past compression, motivated by [Stulov’s felt experiments](https://doi.org/10.1121/1.411912). For each wire, the elastic force term is F(x) = ax²/(x + d) + bx² + cx³ + ex⁴ + k max(0, x − h)³. The last term models an inner layer that only engages beyond compression h. Its force and first derivative start at zero. This approximates the [change in hammer stiffness with playing dynamics](https://www.acs.psu.edu/drussell/Piano/Dynamics.html). On the wound strings the outer felt yields for roughly 0.76–0.94 mm before the much stiffer layer contributes. This delays the strong upper partials on softer bass strokes. A gradual transition across the wound-to-plain break avoids a sudden change in touch. The coefficients and transition depths here are estimates. The loose surface fibres take up load smoothly over depth d, in millimetres, estimated from the hammer mass. The same function and its derivative enter the contact solve. Two exponential averages track relaxation per wire. The solver subtracts 25% of the fast average and 22% of the slow average from F before enforcing compressive contact. Estimated time constants are 55–270 microseconds for the crown and 0.94 ms for the deeper layer. These two times are a modeling choice based on the history dependence of felt. Small differences in wire height under the hammer let strings in a unison make contact at slightly different times. The surface stiffens rapidly in the upper registers to keep soft strikes from losing their fundamental. The basis for using a short, register-dependent contact is discussed by [Askenfelt and Jansson](https://www.speech.kth.se/music/5_lectures/askenflt/stricont.html). A simultaneous Newton solve accounts for hammer inertia and the compliance of a pad beneath all the contacting wires. Each groove can disengage independently. The pad yields under the sum of the loads, with a small part relaxing over about 0.22 ms. An impulse work bound stops the felt returning more energy than it has absorbed. Una corda shifts the hammer away from one string on multi-wire keys and changes effective stiffness and speed.
+The solver normalizes the velocity after the input curve. The result is a value `u` from 0 to 1. The [action model](../src/strings.rs) calculates the reference speed `v` near let-off in m/s.
 
-At 86% of the depth to the dense core, the middle hammers distribute 20% of the main compression force to the quadratic law and 70% to the cubic law, retaining 10% of the original cubic and quartic mix. This allows earlier load through the outer felt. The shape follows the idea of [a changing compression exponent](https://www.acs.psu.edu/drussell/Piano/NonlinearHammer.html). An isolated middle C at input velocities 45, 75 and 120 produced force pulses spanning about 2.4, 2.1 and 1.8 ms. This includes brief separations and excludes forces below 0.1% of peak. [Askenfelt and Jansson](https://www.speech.kth.se/music/5_lectures/askenflt/stricont.html) describe how contact shortens with playing strength and register. These parameters are voicing estimates.
+| MIDI note | Reference speed |
+|---|---|
+| 21–39 | `0.24 + 4.9u^1.55 + 0.88u⁵` |
+| 40–59 | Linear interpolation between the two speed curves by note number |
+| 60–108 | `0.24 + 3.6u^1.62 + 2.94u^5.8` |
 
-A third short relaxation represents rapid compaction of the outer wool. Each wire has its own state. At compression x in millimetres the branch responds to x³/(x + 0.145)² minus a moving average of that quantity with a 37 microsecond time constant. Engaged width and fibre density both start small, so the first fraction of the stroke carries much less force. The solve includes the instantaneous force and its derivative. This branch relaxes to zero at constant depth and cannot pull the wire after separation. Its maximum low-rate coefficient for the group is 5.4 N·s/m at balanced felt, scaled by 0.25 + 0.75√s − 0.60L for effective stiffness multiplier s and loft L. The base curve fades in from MIDI 46 to 70 and out from 84 to 96. The [upper-middle voicing](#single-notes-at-the-bench) reduces the rapid branch further as the working crown becomes more yielding.
+The solver applies the [register adjustment](#touch-across-the-keyboard) before the mass correction. For a lighter hammer, `r` is the ratio of effective mass to reference mass. The speed multiplier is `1 + (1/√r − 1)(1 − u²)`. This correction approximately preserves the energy of a soft strike. At maximum velocity, the multiplier is 1.
 
-Below the midpoint of the Hammer felt control, the outer fibres have more travel before the denser layer takes over. For L = max(0, 1 − √s), the effective depth increases by a factor of 1 + 1.45L. The surface term scales by 0.76 + 0.24√s − 0.25L. The contact footprint still widens with absolute indentation into the curved crown. Keeping the backing at a fixed depth had allowed the softest setting to produce an extra peak of force, sometimes making a medium or strong attack brighter than the balanced setting.
+The upper reference curve reaches 6.78 m/s. [Goebl, Bresin and Galembo](https://iwk.mdw.ac.at/goebl/papers/Goebl-Bresin-Galembo_JASA2005_PianoAction.pdf) report a speed of 6.8 m/s for a struck touch. The curve between these limits is an estimate. The soft pedal decreases the final speed.
 
-Above G4 the thinner hammer crowns retain more of their stiffness when softened. From MIDI 67 to 88 the fraction of the reduction held back rises linearly from zero to one half, then stays constant. The balanced and hard settings use the full stiffness multiplier. The reference stiffness of the outer layer also rises earlier around C6. A light push lasting much of the period of a short wire can suppress its fundamental. At `a6e0b4e`, the largest six-key spread over MIDI 78–96 in Strings at velocity 22 is 5.8 dB with balanced felt and 7.7 dB at minimum felt, measured from 10 to 115 ms. These are level checks on isolated notes. They do not measure perceived loudness.
+### Hammer flight and repetition
 
-Before applying the upper-middle voicing, the middle hammers use up to 8% extra stiffness in the polynomial and up to 72% less incremental stiffening in the deep layer. This keeps the main pulse from developing a sharp second peak as the wave returns from the front bearing. [Stulov’s measurements](https://doi.org/10.1121/1.411912) motivate a history-dependent force. The particular curve, damping, flange transfer and effective patch sizes here are estimates, tuned against the simulated forces and dry attacks.
+At let-off, the action releases the hammer. Gravity and the contact forces then change its speed. For a hard strike, the key can reach its stop several milliseconds before the hammer touches the wires. For a soft strike, the hammer can touch the wires first.
 
-**Strings.** The estimated scale uses 8 singles, 5 doubles and 75 triples, or 243 independently evolving wires. This uses the key indices in section 3 of [Tominaga and Sato’s Yamaha CFX preprint](https://doi.org/10.21203/rs.3.rs-9307819/v1). We use MIDI 21 for the first key and 69 for A4. The paper’s octave labels differ. Tables 1 and 2 provide anchor points for lengths, core diameters and hammer masses. The other dimensions, force curves and losses are estimates. For tension T, length L, Young's modulus E and second moment of area I, the stiffness factor is B = π²EI / (TL²). For fundamental f, mode n runs at n f √((1 + B n²) / (1 + B)). For the first 20 keys, wire mass per unit length follows from the desired fundamental and estimated tension, including the winding in effective mass. Beginning at F2, density and gauge set the mass per length μ. Tension follows from T = μ(2Lf)² − π²EI/L². Five iterations update the nominal tensions and octave stretch together. Within a unison the tuning offsets adjust tension at fixed linear density. Seating height provides a repeatable estimate of differences in effective bending stiffness, losses, strike angle and direction of motion. The additional high-frequency loss in a wound string approximates friction in the wrap.
+The backcheck catches the hammer approximately 15 mm from the wires. This distance comes from a [regulation manual](https://kawaius.com/wp-content/uploads/2019/04/Kawai-Grand-Piano-Regulation-Manual.pdf#page=20). A spring supports the roller as the key rises. The jack resets before the key completes its return. An earlier strike causes a short delay.
 
-**Tuning.** At startup the instrument computes each wire group's octave stretch from its own stiffness factor. The reference A4 stays at 440 Hz. A3–A4 is divided into twelve equal logarithmic steps within a stretched octave. In the bass, the sixth partial of a lower note is aligned with the third partial of the octave above. Towards the middle the pairing shifts to the fourth and second partials. From A4 upwards each note's second partial sets the center frequency of the note an octave higher. This uses [Shah and Välimäki’s study of treble tuning](https://doi.org/10.3390/app10061983) and the principle of [listening for beats within unisons and octaves](https://my.ptg.org/ptgeducation/beginner/checklist/basic-tuning-skills-checklist). The bass and middle weights are our estimates. Small offsets among wires preserve a moving tail. The upper limit on the separation of the outer fundamentals rises from roughly 0.12 Hz to 0.31 Hz in the middle, returning to the tighter spacing by MIDI 91. A common upper limit on beat rate previously made groups of notes cancel at almost the same time. Each three-wire group now has its own limit and an asymmetric spread around its nominal pitch. This is the nominal tuning before coupled motion shifts the sounding peaks.
+A repeated strike preserves wire motion. If the action still moves, the model also keeps the shank, felt, and keybed states. The hammer starts clear of the nearest wire to prevent initial compression.
 
-**Vibration.** Each modal state stores angular frequency times displacement and the instantaneous velocity. One time step rotates this pair and applies loss. The model keeps up to 192 transverse modes per struck wire below 15 kHz. Up to eight modes below 9.5 kHz also have a second polarization. Its intrinsic decay rate varies with wire seating from 62% to 90% of the vertical rate. At the fundamental the small frequency split comes from the different effective lengths between supports. Higher modes have an extra split that increases with the fraction of energy in bending. The model estimates a compliant bearing with an upper limit of 0.4% on this additional frequency offset. On multiple-wire notes, effective bending stiffness varies by up to 1.2% with seating. The tension calculation retains the chosen fundamental on each wire. These are voicing estimates. The aim is to let partials drift at different speeds while keeping the pitch of the whole note steady. Both directions share a small part of the motion at the string ends, with the same projection used to send force back. Three additional resonances model in-plane mobility at the bridge and radiate into a different stereo pattern. This approximates the [transition between prompt sound and aftersound described by Weinreich](https://www.speech.kth.se/music/5_lectures/weinreic/motion.html). On struck wires the spatially uniform part of the axial force is EA/4 times the sum of squared transverse slope amplitudes, using up to 32 partials. Products of these slopes also drive up to four longitudinal modes. Their fundamental is √(EA/μ)/(2L), with core area A and total linear density μ. Each axial mode receives products of slopes whose indices differ by, or add to, its mode number. Transverse inputs stop below 11 kHz to limit aliasing when multiplying them. Axial pickups fade out from 8 to 11 kHz. Their opposite signs follow the strain at the bridge end. Higher longitudinal modes are omitted.
+The shank has two bending modes. A mode is a pattern of vibration with its own frequency and loss. The reference frequencies are 250 and 650 Hz. They change in inverse proportion to the square root of hammer mass. See [Askenfelt and Jansson’s hammer motion measurements](https://www.speech.kth.se/qpsr/1991/1991_32_4_019-034.pdf).
 
-**Internal resonance.** When two transverse partials drive an axial resonance at nearly its natural frequency, one-way forcing can produce a disproportionately loud ring. [Bank and Sujbert](https://home.mit.bme.hu/~bank/publist/dafx04.pdf) describe this problem in section 3. For each longitudinal mode of order k, the solver searches at construction for two retained transverse orders separated by k whose frequencies add up to within half a fundamental or 45 Hz of the resonance, whichever is smaller. The nominal tuning determines this choice.
+Both modes change the position, velocity, and effective inverse mass at contact. Both receive the impulse after the solver limits the work. Their restoring accelerations and the filtered contact force contribute to the [impact sound](https://www.sciencedirect.com/science/article/pii/S0003682X0600137X).
 
-For such a match, remove that pair from the one-way drive before adding a separate two-way response. Multiply axial strain by longitudinal wave speed to put it in the same units as the two transverse velocities. The gradient of the product of slopes gives the exchange coefficients. An implicit midpoint step preserves the sum of squares of all three quantities before damping. The two parts of the response radiate through the same bridge. This approximation captures the strongest nearby exchange. Distant combinations, higher-order products and motion in the second plane do not participate in the two-way solve.
+### Keys and keybed
 
-**Plain-wire losses after 0.8.** For the nth mode, the fraction of stored elastic energy due to bending is r(n) = Bn²/(1 + Bn²). The damping rate in inverse seconds includes π fₙ η [r(n) − r(1)] with effective loss factor η = 0.0016. Subtracting r(1) leaves the calibrated fundamental alone. Smaller additional terms account for frequency and mode order. Wound strings retain separate wrap losses. This follows the [connection between bending stiffness and damping](https://euphonics.org/7-2-choosing-strings/). The effective factor is a voicing estimate, including unresolved losses. The previous distance-in-Hz penalty for short wires suppressed nearly all high partials well before the fundamental went quiet. The diagnostic now tracks upper energy in three windows, since a single decay time misses [differences between partials](https://webspace.eecs.qmul.ac.uk/s.e.dixon/pub/2015/ChengDixonMauch-ICASSP2015-Decay.pdf).
+MIDI does not give the finger motion before let-off. A delayed force at the key stop represents finger momentum. Two relaxation stages distribute the reaction in time.
 
-**Tension modulation.** Every 16 frames a struck wire estimates its mean elongation using [energy-based tension modulation](https://pubmed.ncbi.nlm.nih.gov/22280712/). For each mode, weight the sum of squared velocity and squared scaled displacement by 1/(1 + Bn²). Multiply the total by EA/(16Tc²) for the approximate fractional frequency change at low order, where c is the flexible-string wave speed. Series compliance of the supports reduces this by a factor L/(1.65L + 0.19 m). The resulting shift x becomes x/√(1 + (x/0.006)²), which keeps the response smooth at high velocity and bounds extreme retriggers. This replaces the earlier 0.2% hard ceiling. Each mode's sensitivity also falls with 1/(1 + Bn²). As energy dissipates, the rotation returns towards its original frequency. This approximates a slow pitch change and omits within-cycle nonlinear frequency modulation.
+Each wooden key can bend independently. [Askenfelt’s transient measurements](https://www.speech.kth.se/qpsr/1993/1993_34_4_015-022.pdf) give a basis for modes near 290, 445, and 914 Hz. The model estimates two higher modes, the effect of balance weights, and the shorter lever of a raised key. The finger excites the two lowest modes. The stop and catch apply force at different points.
 
-**Sympathetic vibration.** Unstruck open wires track up to twelve primary modes for sympathetic resonance. Closed dampers eventually put the wire to sleep. MIDI notes 89 and above have no dampers in this estimate. Starting at D4 each wire has two additional resonators, one for the short segment behind the bridge and one for the segment beyond the front bearing. Each sees motion from its own support and returns force there, even with a closed damper. The lengths, offsets within each group and losses are estimates. Each segment carries up to four stiff-string modes through 15 kHz. Rear and front segments have different estimated dissipation. At each end a shared support responds to the sum of the speaking and duplex forces. Each span sees the same support velocity. Besides the dissipative motion, a spring and dashpot in parallel store displacement proportional to the recent load. The extra velocity comes from the change in this displacement. The central pin response uses an estimated compliance of 30 nm/N for a 405 mm wire and a relaxation frequency of 5.5 kHz. Its compliance scales with wire length and tapers to zero at MIDI 40 and 91. In this region the dissipative mobility falls by up to 18%. A separate contribution at the treble end is described below. The wider unisons and this reactive component were adjusted together to let partials exchange energy without a deep cancellation and return in the treble. See [Weinreich on mistuned unisons](https://www.speech.kth.se/music/5_lectures/weinreic/mistuned.html). A separate feed from the short spans contributes to frame radiation, with an estimated gain independent of mechanical feedback. [Research on duplex stringing](https://pubmed.ncbi.nlm.nih.gov/22280708/) documents the effect and variability of these terminations.
+The front rail receives the full force from the key stops. The rear rail transfers 54% of its estimated load through the brackets. The shank and its mount respond to 13% and 15% of their remaining load differences per frame, respectively. The difference produces a short pulse.
 
-**Pedals.** A driven spring, inertia and damping represent each linkage. Rods and cushioned stops excite the case. Sostenuto capture and soft-pedal strike selection follow the MIDI switch edge. Explicit Note Off velocity controls the return speed, estimated as 0.09 + 0.14(v/64)² m/s. A neutral release uses v = 64.
+The keybed has 14 mode orders along the keyboard and five from front to rear. The receivers use the panel and front edge of this plate. This sound does not change string motion. See [Askenfelt’s observations](https://www.speech.kth.se/qpsr/1993/1993_34_4_015-022.pdf) for the distinction between structural vibration and string vibration.
 
-**Dampers.** The higher of the returning key tail and sustain tray supports the head. Gravity lowers the head and each wire pushes back independently through compressible felt. Contact can begin, break and resume, as in [measured part-pedaling](https://research.spa.aalto.fi/publications/papers/jasael-part-pedaling/). A low-order projection senses wire motion and distributes the reaction over up to 12 vertical modes below 6.5 kHz on struck wires, four on sympathetic wires. Each of the two halves of a pad samples the moving wire separately before either applies its reaction. Opposing excursions under the same head can now touch the felt without averaging to zero. Static sag is subtracted approximately. Compressed contact area sets distributed loss independently for each wire. The estimated sideways grip is stronger in the bass than on the flatter treble pads, and falls off faster than the normal load as the felt lifts. This allows a quieter sideways vibration to continue after a partial release. A fully seated head waits for this slower motion to dissipate before retiring the wire. Lift-off gives the first four modes a small impulse. The 0.38 mm resting compression and pedal travel curve are estimates.
+### Hammer contact
 
-**Repeated pedaling.** A struck course accumulates time under fully seated felt across pedal changes. Every new strike resets that time. Only samples with at least 97% contact on every wire and the support clear of the head count toward the distributed loss threshold. A course must also spend at least 150 ms continuously seated after the last lift before it can sleep. This guard gives newly excited sympathetic motion time to settle. Unstruck courses use only the current uninterrupted contact interval. The guard is a simulation choice. It does not set the release duration.
+The contact area increases with compression. For a 10 g hammer, two Gaussian profiles have standard deviations of 1.6 and 4 mm. The widths change in proportion to the square root of the mass. The solver interpolates between the profiles with a delay of one frame.
 
-**Short releases.** Two mechanisms remove energy at the same time. The head reacts against the transverse modes and the compressed patch dissipates motion across the spectrum. Previously the distributed loss rose all the way up the scale even as each gram of felt acted on a lighter wire. We now taper the fraction of the nominal 8–16 g inertia participating in the two contacts from 1 at G3 to 0.19 at E4, 0.122 at B♭5 and 0.06 at E6. These are fitted effective masses for vibration. The actual head and lever weights are unknown. Spring stiffness and viscous drag scale with that inertia to preserve the static compression and free seating trajectory. Across G3–E4, distributed loss tapers to 57% of its former value. It falls again across the last five dampers to about 44% at E6. The same contact calculation handles a returning key, a falling sustain tray and a new lift during a decay.
+From MIDI 38 to 56, the initial mass ratio decreases to 0.81. The width multiplier increases to 1.12. Both return to 1 from MIDI 75 to 92. The strike position moves up to 8% farther from the front support. The [middle register correction](#single-notes-at-the-bench) then changes the hammer properties.
 
-Run `cargo run --offline --release --example diagnose -- --releases` for a dry check. Start each key from rest with Player, open lid, felt at 100%, volume at 76%, Room at zero and pedals up. Strike at velocity 79, release at velocity 64 after 100 ms and compare stereo RMS to the last 40 ms before key-up. Across all 28 keys from C♯4 to E6, the median change at 100–140 ms after release was −16.1 dB before this adjustment and −7.3 dB after. At 450–490 ms it was −54.3 and −37.6 dB. These are model comparisons for one gesture. The early window checks overlap in a run and the later one checks separation between phrases.
+The solver uses the same contact profile for displacement, velocity, inverse mass, and impulse. It calculates compression `x` in millimeters from the relative positions of the hammer and wire. The elastic force for one wire is
 
-**Soundboard.** Modal end slopes produce transverse force at the bridge. Each key drives two neighboring points on either the bass bridge or the long bridge. The model has two points on the first bridge and six on the second. The same interpolation returns velocity to each key, preserving work at this interface. A shared plate has 268 bending modes through 4.55 kHz. Along-grain, cross-grain and twisting terms approximate a braced panel, with additional restoring terms for crown and rim. In each of the eight rib bays, ten standing waves travel along a strip with a cutoff set by inverse squared rib spacing. The strip combines bending along and across the grain with twist. Each mode receives force and returns velocity at the same point. A separate average over two parts of the strip estimates its radiation. Two broader bands per bay account for leakage and unresolved modes. This follows the distinction between plate and waveguide motion in [Ege and Boutillon’s study of an upright soundboard](https://arxiv.org/abs/1212.3068). The geometry, losses and projection are estimates. Both the global modes and the local response feed back to the wires. A spatial average reduces cancellation artifacts from sampling the radiating plate at single points. These choices draw on [soundboard research](https://arxiv.org/abs/1305.3057) and [the CFX design changes](https://sg.yamaha.com/en/news/2022/20220302-cfx-yamaha-concert-grand-piano.html). The spacing and coupling constants are estimates. Each unison and its duplex also see a local velocity proportional to their combined force at the pin. This extra mobility dissipates energy most quickly while the wires move together. On the bass bridge, divide single-pin mobility by the number of wound wires to approximate pairs of pins loaded in parallel. The plain-wire curve already describes an entire group. This changes the rate of energy loss and excites other strings even when they have never been struck. Four damped mass-spring bands and a broad bridge resonance approximate unresolved modes, with velocity contributing to both radiation and mechanical loading. A residual conductance dissipates energy. The opposite string endpoint now supplies a separate force calculated with different even-mode signs. This excites a two-band frame model. Its velocity returns to the front end with the same even-mode sign change. Axial force drives three separate resonances representing bridge rocking. This is a one-way approximation of radiation from that motion. Feeding axial force straight back as a vertical force would couple different directions of motion without a mechanical basis. The treble end of the bridge has lower effective mobility, reducing the initial burst and allowing the strings to ring longer. Hammer reaction and key impacts drive 32 additional resonances of the case through the location of each key. This represents the [body transient](https://euphonics.org/11-2-hitting-strings-the-piano-and-its-relatives/) separately from sustained string motion. The air signal uses separate radiation weights and a band-limited approximation to acceleration.
+```text
+F(x) = ax²/(x + d) + bx² + cx³ + ex⁴ + k max(0, x − h)³
+```
 
-**Whole-board radiation.** The plate has a separate modal mass and loss for each frequency. The effective inverse mass is 0.018 / (1 + (f / 850)¹·⁶⁸) per kg and amplitude decays at 6.3 + 0.037 f per second, with f in Hz. These are estimated participation factors at the bridge. As well as the local field, the pickups receive a [Rayleigh integral over the plate](https://pp.bme.hu/eecs/article/download/21181/9751/141691). For each mode below 1.28 kHz, a 32 × 44 grid samples the signed displacement shape. Each cell contributes in proportion to its area divided by distance. The model groups the travel times into 24 taps eight frames apart, interpolating the weights at initialization. It separates symmetric and antisymmetric shapes to recover two mirror positions. A bandwidth-limited time difference converts their summed velocities to a pressure estimate. The integral fades from full strength at 805 Hz to zero at 1.28 kHz as the rib bays take over. The assumed rigid baffle, receiver geometry and relative level of this path are approximations. Radiation alone adds no energy to the strings.
+The depth `d` controls the initial resistance of the surface fibers. The dense layer starts to carry load at depth `h`. Its force and first derivative are zero at this depth. For wound strings, `h` is approximately 0.76 to 0.94 mm. A gradual change at the first plain wire prevents a sudden change in response.
 
-**Listening positions.** The soundboard, iron frame and wooden action feed three pairs of receivers along separate paths. The assumed sound speed is 343 m/s. **Player** hears the case at roughly 0.7 m and the distributed panel at about 1 m. A contribution from the broad bridge wave takes a 1.27 m path around the rim. This spreads the arrival at the bench across the panel, rim and lid. **Strings** combines two wide local pickups inside the lid with the motion of the nearby bridge, bending waves scattered by the ribs and a smaller contribution from the dispersed panel. Each close pickup receives an area average and eight local paths with distance, off-axis loss, one lid image each and an opposite-polarity path around the nearest edge. Crossfading fixed images for three lid angles avoids pitch bends. Both close receivers use the same 17 cm travel distance for the coherent plane component. Local radiation weights favor the exposed treble end over the covered bass bridge. Eight more paths of 1.39–3.32 m approximate later returns from the rim, struts and lid. Each path receives one high-passed bridge region. At each pass a lossy low-pass reflection precedes a Householder scattering junction. Opening the lid reduces the reflected amplitude from 0.81 to 0.58. This internal field operates even when the external room is off. The standalone app starts in Player with 100% harder felt. The short demo and listening study use Strings. The concert score and library start in Player. All three offline scores and the library retain balanced felt. **Hall** places a closer-spaced pair about 4.2 m out, with a stronger room field. All positions have fixed paths and share the same optional room. Switching crossfades their outputs over roughly 0.14 seconds without moving a delay tap or resetting the physical state. [DPA’s microphone placement measurements](https://www.dpamicrophones.com/mic-university/background-knowledge/piano-sound-fields-and-miking-implications/) illustrate the sensitivity to distance and lid setting. Path lengths and gains here are estimates, including compensation for listening level.
+The coefficients are estimates. See [Stulov’s felt experiments](https://doi.org/10.1121/1.411912) and the [relation between force and playing dynamics](https://www.acs.psu.edu/drussell/Piano/Dynamics.html).
 
-**Action at the bench.** The case, moving keys and keybed radiate from two effective sources 32 cm to either side of the centre line, 54 cm toward the front and 79 cm above the floor. Each receiver uses the distance to both halves for its travel time and inverse-distance gain. The near path is about 0.57 m for Strings, 0.65 m for Player and 3.66 m for Hall. The front of the piano screens the rail from the player. The close microphones have a wider view inside the case. The aperture and stereo weights are estimates. The model keeps all paths running so changing positions preserves the current motion.
+### Felt relaxation
 
-A small wooden radiator loses output at long wavelengths as air moves around its edges. To approximate this, a one-pole filter tracks the wood signal with a coefficient of 0.06 per sample at 48 kHz. The direct and room paths subtract 77% of that slower component. The wood also drives the ribs at a lower gain. The lid still shades the iron frame separately. These changes affect radiation and leave the contact forces, strings and bridge feedback intact. [Askenfelt and Jansson](https://www.speech.kth.se/music/5_lectures/askenflt/keybott.html) describe how key bottoming relates to string contact. The transfer factors here are voicing estimates.
+Each wire has a separate contact history. Two exponential averages track compression. The solver subtracts 25% of the fast average and 22% of the slow average from the elastic force. The time constants are 55 to 270 µs for the crown and 0.94 ms for the deeper layer. The felt can push a wire but cannot pull it.
 
-**Panel radiation.** The broad wavefront at the two close microphones now passes through shorter dispersive paths than the distant panel sound. High frequencies arrive first. The close pair uses relative path lengths of 0.57 and 0.58, while the broad sources use 1.32 and 1.30. The latter pass through a one-pole filter with a half-power point near 4 kHz at 48 kHz, an estimate of the loss from averaging over a finite radiator. The previous 1.9 kHz corner obscured much of the touch difference in the high register. The panel gain at the bench is lower to keep the opening strike in balance with the case and lid. Local rays from the bridge patches and reflections from the rim retain their own travel times. Eight short paths represent bending waves returning from the ribs and rim. They now carry local bridge motion and the response of the wooden case as well as the common panel wave. A given patch excites its own path first. The case and panel signals arrive with alternating polarity across ribs. Each path has an estimated transit time of 1.9–8.7 ms plus dispersive delay. Cascaded first-order allpasses approximate the faster propagation of high-frequency plate waves. An orthogonal junction redistributes the waves, with loss in each path including additional damping for slowly propagating long waves. This reduced radiation model is informed by [Bank’s treatment of soundboard synthesis](https://home.mit.bme.hu/~bank/thesis/pianomod.pdf). The path lengths were chosen in part to reduce unevenness between adjacent notes. The loss filter uses a nominal 4.45 kHz pole for a 5 ms path, with greater loss around longer paths. At the bridge, the modal return now accounts for more of the motion at each string end and a smaller fraction is assigned to the local frequency-independent loss. This lets neighboring strings respond to more of the same board motion. They are not measurements of individual CFX ribs. These paths affect radiation only. Board modes and local mobility provide the mechanical feedback.
+A third term represents rapid compression of the surface fibers. Its input is `x³/(x + 0.145)²` minus the exponential average of that quantity over 37 µs. At constant depth, the term decreases to zero.
 
-**Air loading.** Eight leaky standing waves approximate the volume above the board. Each mode uses the estimated mean height at three lid openings, with stronger leakage as the lid opens. Plate velocities drive volume flow through an effective area of 0.065 m² per region. Air pressure returns an opposing force through the same areas and mode shapes. The two pickups also hear the pressure field after a propagation delay. This is a low-order approximation of [coupled body and air motion](https://www.numdam.org/item/M2AN_2014__48_5_1241_0/). The exterior reflections do not exert forces on the instrument.
+At balanced felt, the maximum coefficient at low speed is 5.4 N·s/m for the group. The stiffness multiplier is `s`. The model uses the following factors.
 
-**Acoustics.** Lid opening changes frequency-dependent transmission and path lengths. Closing the lid reduces exterior high-frequency transmission and shortens the interior reflection path. Two effective panel sources reflect once from each of six planes in a rectangular room. Travel times and spreading follow the image-source distances. A separate 16-path network with orthogonal scattering approximates late reverberation. Each path has a length-dependent loss targeting 60 dB decay in 1.33 seconds at DC and 0.64 seconds at 6 kHz, following the [frequency-dependent feedback delay network principle](https://researchportal.tuni.fi/files/22054898/2020_ICASSP_FDFDN.pdf). These times and the room geometry are design choices. Room defaults to zero. At zero, after a short fade if necessary, the engine clears and skips all wall, ceiling, floor and diffuse returns. The body and lid remain audible. A soft output limiter acts above 0.7 full scale. There is no spatial air mesh or full diffraction solver.
+| Quantity | Value |
+|---|---|
+| Loft `L` | `max(0, 1 − √s)` |
+| Rapid compression multiplier | `0.25 + 0.75√s − 0.60L` |
+| Depth multiplier below balanced felt | `1 + 1.45L` |
+| Surface multiplier below balanced felt | `0.76 + 0.24√s − 0.25L` |
+
+The rapid term increases from MIDI 46 to 70 and decreases from 84 to 96. The [upper-middle voicing](#single-notes-at-the-bench) decreases it further. The area still depends on the actual indentation of the crown.
+
+A simultaneous Newton calculation uses the force and its derivative. It includes hammer inertia and a common pad under the grooves. The pad responds to the total load. Part of its response relaxes in approximately 0.22 ms. Each wire can lose contact independently because the wire heights differ.
+
+The solver limits the work of the impulse to the energy that the felt absorbed. The soft pedal moves the hammer clear of one wire on keys with multiple wires. It also changes the effective stiffness.
+
+### Hammer calibration
+
+At 86% of the depth to the dense layer, the middle hammers use the following force distribution.
+
+| Term | Fraction |
+|---|---:|
+| Quadratic | 20% |
+| Cubic | 70% |
+| Original combination of cubic and fourth order terms | 10% |
+
+Before the middle register correction, polynomial stiffness increases by up to 8%. The deep layer can have up to 72% less additional stiffness. This limits a second force peak when vibration returns from the front support. See the [variable compression exponent](https://www.acs.psu.edu/drussell/Piano/NonlinearHammer.html) and [Stulov’s measurements](https://doi.org/10.1121/1.411912).
+
+For middle C, velocities of 45, 75, and 120 gave force durations of approximately 2.4, 2.1, and 1.8 ms, respectively. The interval includes brief separations and excludes forces below 0.1% of the peak. [Askenfelt and Jansson](https://www.speech.kth.se/music/5_lectures/askenflt/stricont.html) describe the effect of strike strength and register on contact time.
+
+From MIDI 67 to 88, the model cancels an increasing fraction of the stiffness reduction for soft felt. This fraction increases linearly from zero to one half. It then stays constant. Balanced and hard felt keep the full multiplier. The outer layer becomes stiffer near C6 to prevent loss of the fundamental during long contact.
+
+At `a6e0b4e`, the largest six-key level range was 5.8 dB with balanced felt and 7.7 dB with minimum felt. The check used MIDI 78–96, velocity 22, **Strings**, and the interval from 10 to 115 ms. These values describe signal level only.
+
+### Strings and tension
+
+The model has 8 keys with one wire, 5 with two wires, and 75 with three wires. Each of the 243 wires has an independent state. A unison is the group of wires for one note.
+
+The key numbers follow section 3 of [Tominaga and Sato’s Yamaha CFX preprint](https://doi.org/10.21203/rs.3.rs-9307819/v1). MIDI 21 is A0 and MIDI 69 is A4 in openPS. The paper uses different octave labels. Tables 1 and 2 give selected lengths, core diameters, and hammer masses.
+
+| Symbol | Quantity |
+|---|---|
+| `T` | Tension |
+| `L` | Speaking length between supports |
+| `E` | Young's modulus |
+| `I` | Second moment of area |
+| `μ` | Mass per unit length, including the winding |
+| `f` | Fundamental frequency |
+| `n` | Mode number |
+
+```text
+Stiffness factor      B = π²EI / (TL²)
+Mode frequency        fₙ = n f √((1 + Bn²) / (1 + B))
+Tension               T = μ(2Lf)² − π²EI/L²
+```
+
+For the first 20 keys, the target frequency and estimated tension give the mass per unit length. From F2 up, wire density and diameter give this mass. Five iterations adjust tension and octave stretch together. Small changes in tension set the pitch differences within each unison at constant linear density.
+
+### Tuning
+
+The model keeps A4 at 440 Hz. It divides the stretched octave from A3 to A4 into 12 equal logarithmic steps. A partial is one frequency component of a note.
+
+| Register | Partial of lower note | Partial of note one octave higher |
+|---|---:|---:|
+| Bass | 6 | 3 |
+| Middle | 4 | 2 |
+| From A4 up | 2 | 1 |
+
+The model changes the weights of the first two pairs gradually. The maximum separation of the outer fundamentals increases from approximately 0.12 Hz to 0.31 Hz in the middle register. It decreases again by MIDI 91. Each three-wire group has an asymmetric pitch distribution and its own limit. Coupling can change the frequencies that the receivers detect.
+
+See [Shah and Välimäki’s study of treble tuning](https://doi.org/10.3390/app10061983) and the [procedure for octave tuning](https://my.ptg.org/ptgeducation/beginner/checklist/basic-tuning-skills-checklist).
+
+### Transverse vibration
+
+Each mode stores velocity and displacement multiplied by angular frequency. Each time step rotates this pair of values and applies the loss. A struck wire has up to 192 transverse modes below 15 kHz.
+
+Up to eight modes below 9.5 kHz also move in a second plane. The decay rate in that plane is 62% to 90% of the vertical rate. The effective length between supports changes the fundamental in each plane. Bending adds up to 0.4% to the frequency difference at higher orders.
+
+Wire position can change the effective bending stiffness by up to 1.2% within a unison. The supports use the same projection for motion and return force. Three resonances represent motion in the plane of the bridge. See [Weinreich on the decay of a note](https://www.speech.kth.se/music/5_lectures/weinreic/motion.html).
+
+### Longitudinal vibration
+
+The uniform axial force equals `EA/4` times the sum of the squared transverse slope amplitudes. Here, `A` is the core area. The model uses up to 32 partials. Products of slopes drive up to four longitudinal modes with fundamental frequency `√(EA/μ)/(2L)`.
+
+For axial order `k`, the two transverse orders must have a sum or difference of `k`. Inputs stop below 11 kHz to limit aliasing. The axial receiver response decreases from 8 to 11 kHz. The signs follow the strain at the bridge.
+
+### Internal resonance
+
+One-way excitation can produce excessive vibration near a longitudinal resonance. See section 3 of [Bank and Sujbert](https://home.mit.bme.hu/~bank/publist/dafx04.pdf).
+
+At initialization, the solver finds transverse orders that differ by `k`. Their frequency sum must be within `min(f/2, 45 Hz)` of the axial resonance. The solver removes the selected pair from the one-way calculation.
+
+The two-way calculation multiplies strain by longitudinal wave speed. The gradient of the slope product gives the exchange coefficients. An implicit midpoint step preserves the sum of the three squared values before damping. Other combinations and motion in the second plane do not use this exchange.
+
+### Wire losses and pitch change
+
+For plain wires, the bending energy fraction is `r(n) = Bn²/(1 + Bn²)`. The damping rate includes `π fₙ η [r(n) − r(1)]` per second. The estimated loss factor `η` is 0.0016. Subtraction of `r(1)` preserves the fundamental. Other losses depend on frequency and mode order. Wound wires also lose energy through friction in the winding.
+
+See the [relation between stiffness and damping](https://euphonics.org/7-2-choosing-strings/) and the [decay of individual partials](https://webspace.eecs.qmul.ac.uk/s.e.dixon/pub/2015/ChengDixonMauch-ICASSP2015-Decay.pdf).
+
+Every 16 frames, the solver estimates the increase in wire length from the [vibration energy](https://pubmed.ncbi.nlm.nih.gov/22280712/). For each mode, it adds the squares of velocity and scaled displacement. The weight of this sum is `1/(1 + Bn²)`.
+
+The total multiplied by `EA/(16Tc²)` gives the approximate fractional frequency change at low orders. Here, `c` is the wave speed of a flexible string. The support correction is `L/(1.65L + 0.19 m)`. The solver limits the corrected value `x` with `x/√(1 + (x/0.006)²)`.
+
+Each mode also has a sensitivity of `1/(1 + Bn²)`. As the wire loses energy, its frequency approaches the initial value. The model omits changes within a single vibration cycle.
+
+### Sympathetic vibration and duplex segments
+
+An open wire without a strike uses up to 12 primary modes. Motion of the supports can excite these modes. From F6 (MIDI 89) through C8, the 20 highest notes have no dampers.
+
+From D4 up, each wire has a short segment beyond each support. These duplex segments can vibrate with the damper down. Each has up to four modes through 15 kHz. The front and rear losses differ. Each segment applies force to its support and receives the same support velocity as the speaking length.
+
+A spring and a damper in parallel represent the local support. At a wire length of 405 mm, the central compliance is approximately 30 nm/N. The relaxation frequency is 5.5 kHz. Compliance changes with wire length and decreases to zero at MIDI 40 and 91. Dissipative mobility decreases by up to 18% in this region.
+
+A separate signal from the duplex segments contributes to frame radiation. See [Weinreich on mistuned unisons](https://www.speech.kth.se/music/5_lectures/weinreic/mistuned.html) and [duplex measurements](https://pubmed.ncbi.nlm.nih.gov/22280708/).
+
+### Pedals and release velocity
+
+Each [pedal linkage](../src/pedals.rs) has inertia, a spring, and damping. The rods and stops excite the case. The MIDI switch transition controls sostenuto capture and the soft pedal shift.
+
+For Note Off velocity `v`, the estimated key return speed is `0.09 + 0.14(v/64)²` m/s. A neutral release uses `v = 64`.
+
+### Damper contact
+
+The higher of the key tail and the sustain tray supports the [damper head](../src/strings/damper.rs). Gravity lowers the head. Each wire pushes against the felt independently. Contact can stop and start again during [partial pedal travel](https://research.spa.aalto.fi/publications/papers/jasael-part-pedaling/).
+
+Each half of a pad senses wire motion before the solver applies either reaction. This prevents opposite displacements from canceling each other. The solver subtracts an estimate of static sag. It uses up to 12 vertical modes below 6.5 kHz for a struck wire and four for sympathetic motion.
+
+The compressed area determines the loss for each wire. The sideways force decreases faster than the normal force as the head lifts. The bass pads have more sideways grip than the treble pads. Lift-off gives the first four modes a small impulse. The estimated compression at rest is 0.38 mm.
+
+### Repeated pedal operation
+
+For a struck group, the solver adds the contact time across pedal changes. A new strike resets the total. Time counts only when each wire has at least 97% contact and the support is clear of the head.
+
+The group must also have continuous contact for at least 150 ms after the last lift before calculation can stop. This interval prevents early removal of sympathetic vibration. It does not set the audible release time. A group without a strike uses only the current continuous contact interval.
+
+### Short releases
+
+The head reaction and the distributed felt loss remove energy simultaneously. The nominal mass is 8 to 16 g. The table gives the fraction of this mass that participates in the two contacts.
+
+| Note | G3 | E4 | B♭5 | E6 |
+|---|---:|---:|---:|---:|
+| Fraction | 1 | 0.19 | 0.122 | 0.06 |
+
+Spring stiffness and viscous drag change with effective mass. This keeps the static compression and free motion of the head approximately constant. Distributed loss decreases to 57% of its previous value from G3 to E4. It decreases again across the last five dampers to approximately 44% at E6.
+
+To check a release, run `cargo run --offline --release --example diagnose -- --releases`. The check uses **Player**, an open lid, the hardest felt, 76% volume, no room, and no pedal. Each note starts from rest at velocity 79. The release occurs after 100 ms at velocity 64.
+
+The reference is the stereo root mean square (RMS) level during the last 40 ms before release. The table gives the median change for the 28 notes from C♯4 to E6.
+
+| Time after release | Before adjustment | After adjustment |
+|---|---:|---:|
+| 100–140 ms | −16.1 dB | −7.3 dB |
+| 450–490 ms | −54.3 dB | −37.6 dB |
+
+### Soundboard and bridges
+
+The slope at the end of each wire determines the transverse force. Each key applies force at two adjacent points on one bridge. The bass bridge has two points. The long bridge has six. The same interpolation returns velocity to the wire and preserves work at the connection.
+
+The soundboard has 268 bending modes through 4.55 kHz. The model includes stiffness along and across the grain, twist, crown, and rim support. Each of eight spaces between ribs has ten standing waves. The cutoff frequency varies inversely with the square of the rib spacing.
+
+Each local mode receives force and returns velocity at the same point. Two wider frequency bands per space represent leakage and other modes. Both the complete board and the local modes change wire motion. The radiation calculation uses a spatial average to limit cancellation at individual points.
+
+The geometry and losses are estimates. See [Ege and Boutillon’s study of an upright soundboard](https://arxiv.org/abs/1212.3068), the [reduced plate model](https://arxiv.org/abs/1305.3057), and [the CFX design changes](https://sg.yamaha.com/en/news/2022/20220302-cfx-yamaha-concert-grand-piano.html).
+
+### Bridge, frame, and case
+
+Mobility is the ratio of velocity to applied force. Each group of wires and its duplex segments share the local pin mobility. The [bass calculation](#balance-at-the-wound-bass-break) changes this mobility for wound wires. The plain wire curve applies to the complete group.
+
+Four damped mass and spring systems and one broad bridge resonance represent additional motion. Their velocities contribute to radiation and mechanical load. A residual conductance removes energy.
+
+The front support uses the opposite sign for even modes relative to the bridge. Its force drives two frame resonances. The return velocity uses the same sign change. Axial force drives three bridge rocking resonances. These contribute to radiation only.
+
+Key impacts and hammer reactions excite 32 case resonances at the key position. The model calculates this [short structural sound](https://euphonics.org/11-2-hitting-strings-the-piano-and-its-relatives/) separately from the sustained sound.
+
+### Radiation from the complete board
+
+For frequency `f` in Hz, the effective inverse mass is `0.018 / (1 + (f/850)^1.68)` per kg. The amplitude decay rate is `6.3 + 0.037f` per second. These are estimates at the bridge.
+
+The [Rayleigh integral](https://pp.bme.hu/eecs/article/download/21181/9751/141691) uses a grid of 32 × 44 cells for modes below 1.28 kHz. Each cell contributes its signed displacement shape multiplied by area and divided by distance. The solver groups the travel times into 24 delays at intervals of eight frames.
+
+Symmetric and antisymmetric shapes give two receiver positions. A time difference with limited bandwidth converts velocity to an estimate of pressure. The weight of this calculation decreases from full at 805 Hz to zero at 1.28 kHz. The local rib response then supplies the higher frequencies.
+
+### Listening positions
+
+The model uses a sound speed of 343 m/s. It continuously calculates all three stereo signals. A change of position mixes the old and new signals for approximately 0.14 s. The physical state stays continuous.
+
+| Position | Receiver paths |
+|---|---|
+| **Player** | Approximately 0.7 m from the case and 1 m from the panel. The bridge path around the rim is 1.27 m. |
+| **Strings** | Two receivers inside the lid. Both use 17 cm for the common plane wave. |
+| **Hall** | A pair with smaller separation approximately 4.2 m away. Room reflections have a larger effect here. |
+
+Each close receiver uses an area average and eight local paths. Each path includes distance loss, angular loss, one lid reflection, and an edge contribution of opposite polarity. The model mixes fixed reflections for three lid positions to prevent pitch changes. The exposed treble end has more weight than the covered bass end.
+
+Eight additional paths of 1.39 to 3.32 m represent returns from the rim, braces, and lid. Each receives a high-pass signal from one bridge region. A low-pass reflection precedes a Householder scattering junction. As the lid opens, the reflection amplitude decreases from 0.81 to 0.58. These paths remain active with **Room** at zero.
+
+See [DPA’s microphone placement measurements](https://www.dpamicrophones.com/mic-university/background-knowledge/piano-sound-fields-and-miking-implications/) for the effect of receiver position. The path lengths and gains in openPS are estimates. See the [player guide](playing.md#listening-position) for application settings and the [developer guide](development.md#offline-scores) for offline settings. The library starts in **Player** with balanced felt.
+
+### Radiation from the action
+
+Two sources represent the case, keys, and keybed. Each source is 32 cm from the center line, 54 cm toward the front, and 79 cm above the floor. Distance sets the travel time and inverse distance gain. The shorter path is 0.57 m for **Strings**, 0.65 m for **Player**, and 3.66 m for **Hall**.
+
+The front of the case reduces the rail sound at the bench. A filter with one pole and a coefficient of 0.06 at 48 kHz tracks the low frequencies. The direct and room paths subtract 77% of this component. A smaller signal also goes to the ribs. These radiation factors do not change hammer contact or bridge feedback.
+
+See [Askenfelt and Jansson](https://www.speech.kth.se/music/5_lectures/askenflt/keybott.html) for the timing of the key stop and hammer contact.
+
+### Panel and rib paths
+
+High frequencies travel faster along the panel. The close paths have relative lengths of 0.57 and 0.58. The distant paths use 1.32 and 1.30. A filter on the distant paths has a half-power frequency near 4 kHz at 48 kHz. The previous value of 1.9 kHz reduced the difference between soft and hard treble strikes.
+
+Eight paths carry reflections from the ribs and rim. Each receives local bridge motion, case vibration, and the common panel wave. The polarity of the case and panel signals alternates across ribs. Transit times range from 1.9 to 8.7 ms before dispersion.
+
+First-order all-pass filters give the frequency-dependent delay. An orthogonal junction distributes the waves between paths. The loss filter has a nominal pole at 4.45 kHz for a 5 ms path. Longer paths have more loss. These paths change radiation only. See [Bank’s treatment of soundboard synthesis](https://home.mit.bme.hu/~bank/thesis/pianomod.pdf).
+
+### Air pressure and lid
+
+Eight standing waves with leakage represent the air above the board. The solver uses the estimated mean height at three lid positions. Leakage increases as the lid opens.
+
+Board velocity produces air flow through an effective area of 0.065 m² per region. The pressure applies an opposite force through the same areas and mode shapes. The receivers get the pressure signal after a delay. See the [model of coupled air and body motion](https://www.numdam.org/item/M2AN_2014__48_5_1241_0/).
+
+Closing the lid decreases the transmission of high frequencies to the outside. It also decreases the length of the internal reflection path. The model does not calculate the complete exterior pressure field or all diffraction paths.
+
+### Room and output
+
+Two panel sources each have one reflection from each of six room surfaces. The distance to the image source sets the delay and spreading loss. A [feedback delay network](https://researchportal.tuni.fi/files/22054898/2020_ICASSP_FDFDN.pdf) with 16 paths calculates the later reflections.
+
+The design times for a 60 dB decrease are 1.33 s at zero frequency and 0.64 s at 6 kHz. At **Room** 0%, the external reflections fade. The engine then clears the delay history and stops the room calculation. The body and lid remain active.
+
+The output limiter gradually reduces gain above 0.70 of full scale.
+
+## How to read the measurements
+
+Each comparison identifies the versions or adjustments under test. The results describe changes in the simulation. They do not set performance limits for an acoustic piano.
+
+Some sections include measurements from reference recordings for comparison. Neither openPS nor the diagnostic program loads these recordings.
 
 ## Action balance at the player
 
-The [diagnostic program](../examples/diagnose.rs) renders ten isolated strikes on C5, E5, G5, C6 and E6, with velocities from 56 through 66, balanced felt and Room at 38%. Each fundamental sits above 500 Hz. A persistent thump near 275 Hz can therefore be measured away from the main note. The test takes the first 39 ms from note-on, applies a Hann window, zero pads to 8,192 frames and adds the squared magnitudes of both channels. Divide the power from 65 to 400 Hz by total power and take the median in dB. The 48–120 ms RMS value tracks changes in the body of the notes. Room reflections, other mechanical sounds and travel time also affect the result. This measure works best for comparing the same pickup between builds.
+The [diagnostic program](../examples/diagnose.rs) uses ten strikes on C5, E5, G5, C6, and E6. The velocities range from 56 to 66. The felt is balanced and **Room** is 38%. Each fundamental exceeds 500 Hz. This permits a separate measurement of the impact near 275 Hz.
+
+1. Apply a Hann window to the first 39 ms of each strike.
+2. Add zeros to a total of 8,192 frames.
+3. Add the squared spectral magnitudes of the two channels.
+4. Divide the power from 65 to 400 Hz by the total power.
+5. Calculate the median of the ratios in dB.
+6. For the body of the note, measure stereo RMS from 48 to 120 ms.
 
 | Player, closed lid | Median low band | Body RMS |
 |---|---:|---:|
@@ -100,15 +355,22 @@ The [diagnostic program](../examples/diagnose.rs) renders ten isolated strikes o
 | Previous live take | −4.2 dB | −43.8 dBFS |
 | Revised live capture, reconstructed notes | −18.4 dB | −42.1 dBFS |
 
-A simultaneous recording from a digital piano measured about −17.4 dB on the same strikes. Its file starts about 5.4 seconds earlier. Moving the alignment by 3 ms in either direction gave −16.8 to −17.9 dB. Recording levels, audio paths and encoding differ. The comparison supports reducing the knock and gives no absolute acoustic calibration. The simulator and diagnostics use no recorded audio.
+A simultaneous digital piano recording gave approximately −17.4 dB. The file started approximately 5.4 s earlier. A change of ±3 ms in alignment gave values from −17.9 to −16.8 dB. The recording paths and encoding differed. Compare results for the same receiver between builds.
 
 ## Balance at the wound bass break
 
-Moving from two to three wound wires at MIDI 34 increased the force reaching the board on a single strike. This was audible when adjacent notes were played together. In the model, the bearing area on the bass bridge now grows up to two effective contact regions. A third wound wire shares the footprint. For N wound wires, use A = min(N, 2). Divide the local pin mobility by A and multiply the bridge lever by √(A/N) on both the outgoing force and returning velocity. This preserves the reciprocal connection. Each wire still has its own motion and hammer contact. The area limit is a voicing estimate. No physical bridge was measured for this change.
+At MIDI 34, the number of wound wires increases from two to three. A third wire shares the contact area of the first two. For `N` wound wires, the effective number of contact regions is `A = min(N, 2)`.
 
-For the isolated-note check, use Player, open lid, 100% harder felt, Room 38% and velocity 77. Compare the median level on MIDI 34–40 with the mean of the two flanking medians on 29–33 and 41–45, in dB. Between 5 and 63 ms the excess fell from 1.80 to 0.03 dB relative to `a6cb7a3`. Between 110 and 242 ms it fell from 4.11 to 2.38 dB. The [regression test](../tests/piano.rs) repeats the measurement at velocities 45 and 110. Individual keys still interact with the board and air resonances.
+The solver divides pin mobility by `A`. It multiplies the bridge lever by `√(A/N)` for outgoing force and return velocity. Each wire keeps its own motion and contact. The area limit is an estimate.
 
-The [diagnostic](../examples/diagnose.rs) also strikes whole chords at velocity 77, without pedal, on each root from MIDI 22 to 48. The table gives the difference in dB between the loudest and quietest chord in each set. Each chord starts from rest. These are simulated levels, with identical controls before and after.
+The isolated note check uses **Player**, open lid, hardest felt, 38% room, and velocity 77. The reference is the mean of the median levels for MIDI 29–33 and 41–45 in dB. The table gives the excess of the median for MIDI 34–40 above this reference.
+
+| Interval | `a6cb7a3` | After adjustment |
+|---|---:|---:|
+| 5–63 ms | 1.80 dB | 0.03 dB |
+| 110–242 ms | 4.11 dB | 2.38 dB |
+
+The [regression test](../tests/piano.rs) also uses velocities 45 and 110. The [diagnostic](../examples/diagnose.rs) plays chords from rest without pedal at velocity 77. The root moves from MIDI 22 to 48. Each value below is the difference in dB between the loudest and quietest chord.
 
 | Intervals in semitones | 6–75 ms before | 6–75 ms after | 106–246 ms before | 106–246 ms after |
 |---|---:|---:|---:|---:|
@@ -118,17 +380,29 @@ The [diagnostic](../examples/diagnose.rs) also strikes whole chords at velocity 
 
 ### Short treble strings
 
-[Conklin’s discussion of strike position](https://www.speech.kth.se/music/5_lectures/conklin/whereshould.html) describes how hammer placement affects the balance of partials. The new strike line reaches 10.6% of speaking length at F♯6 and approaches the capo more quickly above A6, reaching 8.1% at C7 and 4.9% at C8. A change of a few tenths of a millimetre can make a prominent difference in the second partial. Check soft strokes in Strings as well as accents in Player.
+The distance from the front support to the strike point is 10.6% of the speaking length at F♯6. It decreases to 8.1% at C7 and 4.9% at C8. A small position change can have a large effect on the second partial. See [Conklin’s discussion of strike position](https://www.speech.kth.se/music/5_lectures/conklin/whereshould.html).
 
-**Undamped treble.** The sound in the last 20 keys can continue freely after key-up. Reducing the response of the broad panel near the rim had also left too little loss in the local bearing. The model now gives the three strings and their duplexes a shared yielding support there. Its extra mobility peaks at 0.165 mm/s per newton at F♯6 and halves every 3.8 semitones above that. Extra compliance peaks at twice the length-scaled central estimate. This lets an initially coherent unison give up energy to the common support while allowing smaller differences between the wires to ring on.
+Additional support mobility reaches 0.165 mm/s per newton at F♯6. It decreases by half every 3.8 semitones above F♯6. Additional compliance reaches twice the central estimate for the wire length. This permits rapid initial energy loss when the three wires move together.
 
-The model also reduces how strongly changing axial tension rocks the panel near the rim. It retains the effect of that tension on pitch. More of the shank motion reaches the wooden frame through the action mounts on quick, strong blows at this end. The returning key keeps its previous transfer. These are estimates. No recorded transients, output envelope or room signal enter the calculation.
+Near the rim, axial tension has less effect on bridge rocking. It still changes pitch. Fast, hard strikes transfer more shank motion to the frame. The key return path stays the same.
 
-In the same dry diagnostic, hold MIDI 89–100 individually at velocity 102. Relative to the 10–70 ms stereo RMS, the median change at 365–425 ms went from −5.9 to −12.3 dB. At 900–960 ms it went from −14.6 to −26.3 dB. The [Iowa isolated piano notes](https://theremin.music.uiowa.edu/MISpiano.html) were useful for hearing the balance between the impact and the settling pitch. The instrument, room, microphones and touch differ. The figures here compare two revisions of the simulation.
+The dry check uses individual notes from MIDI 89 to 100 at velocity 102. The reference is stereo RMS from 10 to 70 ms. The table gives the median change for two revisions of the support.
 
-[Wogram’s measurements](https://www.speech.kth.se/music/5_lectures/wogram/decay.html) show how the soundboard can produce considerable variation in early decay. [Weinreich’s account of aftersound](https://www.speech.kth.se/music/5_lectures/weinreic/motion.html) explains the effects of coupling and polarization on the subsequent tail. One digital piano recording cannot establish a target decay for this model.
+| Interval | Before | After |
+|---|---:|---:|
+| 365–425 ms | −5.9 dB | −12.3 dB |
+| 900–960 ms | −14.6 dB | −26.3 dB |
 
-For the earlier strike-line study, each key was held at velocity 72. The following table predates the change to treble bridge mobility. Measure stereo energy in 40 ms windows every 10 ms. Use the largest of the first 15 windows as the reference and report time from note-on to the first of six consecutive windows at least 20 dB below it. The result is an early decay indicator. Sound can remain audible after this time.
+The [Iowa isolated piano notes](https://theremin.music.uiowa.edu/MISpiano.html) give a separate listening reference. The instrument, microphones, room, and touch differ. [Wogram’s measurements](https://www.speech.kth.se/music/5_lectures/wogram/decay.html) describe early decay. [Weinreich’s account of aftersound](https://www.speech.kth.se/music/5_lectures/weinreic/motion.html) explains how coupling changes the subsequent sound.
+
+The earlier strike position study preceded the support change. It used velocity 72 with each key down.
+
+1. Measure stereo energy in 40 ms windows at 10 ms intervals.
+2. Use the highest energy in the first 15 windows as the reference.
+3. Find six consecutive windows at least 20 dB below the reference.
+4. Measure the time from the strike to the start of the first such group.
+
+The note can remain audible after this interval.
 
 | Key | Before | After |
 |---|---:|---:|
@@ -138,29 +412,49 @@ For the earlier strike-line study, each key was held at velocity 72. The followi
 
 ### Touch across the keyboard
 
-Use the velocity after the MIDI input curve. If the blended reference speed is v, the speed before the head mass adjustment is
+The model uses the normalized input `u` and the [reference speed](#key-velocity-and-hammer-speed) `v`. Before the mass correction, the speed in m/s is
 
-`v + (v − 0.24) × ((1 − u⁴) × (0.10 M − 0.40 H) − u⁴ × 0.07 H)`.
+```text
+v + (v − 0.24) × ((1 − u⁴) × (0.10 M − 0.40 H) − u⁴ × 0.07 H)
+```
 
-M rises linearly from zero at E3 to one at C4, stays at one through A4, then falls to zero at F5. H rises linearly from zero at F5 to one at A6 and stays there. Both factors are zero through E3. Keeping the minimum speed leaves the softest blows playable. At A6 and above, the fastest stroke reaches about 6.32 m/s before soft pedal. Both felt response and the motion of the key are recalculated from the blow. The output stage and saved controller curve stay the same.
+| Factor | Increase from 0 to 1 | Constant at 1 | Decrease to 0 |
+|---|---|---|---|
+| `M` | E3 to C4 | C4 through A4 | A4 to F5 |
+| `H` | F5 to A6 | A6 through C8 | None |
 
-The top register also uses a wider effective contact patch relative to the lightweight head. From E6 to G7 its extra scale factor rises from zero to 0.65. The same progression increases the transmission of the shank reaction to the case as the mounting felt compresses. Only the shank and rail paths use this factor. The key stop retains its original transfer.
+Both factors start at zero and change linearly between the specified notes. The minimum speed stays constant. At A6 and above, the maximum speed before the soft pedal correction is approximately 6.32 m/s. The calculation does not change the saved MIDI curve or output gain.
 
-The additional local pin mobility above C7 rises to 0.035 mm/s per newton at F7, stays there through A7 and falls to 0.014 at C8. This adds to the earlier bearing model. The front duplex has its own stagger within each unison and now follows much less of the rear pin offset. These choices address the [measured response and spontaneous ring at E7](research.md#what-changed). Earlier tables below describe their original voicing passes.
+From E6 to G7, the additional width factor increases from zero to 0.65. The same progression increases the shank reaction at the rail. The key stop transfer stays constant.
+
+Above C7, additional pin mobility increases to 0.035 mm/s per newton at F7. It stays constant through A7 and decreases to 0.014 at C8. The front duplex uses a separate offset for each wire. See the [measured response and spontaneous ring at E7](research.md#what-changed).
 
 ## Single notes at the bench
 
-Run `cargo run --offline --release -- --singles single-keys.wav` for the listening study. It starts with eight unaccompanied strikes at the same velocity. Keep the playback gain fixed. Listen to the edge of each attack, then the change in tone while the key stays down. A4 and E5 repeat at three velocities to make the change with touch easy to hear.
+Use the [single note score](development.md#offline-scores) to compare eight notes at equal velocity. Keep the playback level constant. Listen to the initial sound and the subsequent change in tone. Then compare A4 and E5 at three velocities.
 
-The [University of Iowa Steinway B recordings](https://theremin.music.uiowa.edu/MISpiano.html) provided separate soft, medium and hard strikes for listening. Their close microphones, room, instrument and playing strengths differ from this simulation. The paired digital piano take was useful for comparing familiar gestures. Neither source establishes a particular CFX response. All excitation, vibration and radiation in the app and study are computed from the model.
+The [University of Iowa Steinway B recordings](https://theremin.music.uiowa.edu/MISpiano.html) and a separate digital piano take helped identify differences in the initial sound. Neither source gives a measured CFX response. Three changes affected the sound at the bench.
 
-Three changes address the picked quality of single notes.
+### Hammer response
 
-- **Hammer.** The weight of the change rises linearly from zero at C4 to one at G4, stays at one through E5 and reaches zero at C6. At full weight the mass ratio rises from 0.81 to 0.925. The main compression coefficients scale by 0.38 and the rapid fibre stiffness by 0.47. The deeper layer can still bear a strong blow. [Russell and Rossing](https://www.acs.psu.edu/drussell/Publications/pianohammer.pdf) discuss the effect of hammer voicing on force spectra.
-- **Bridge.** The two central regions of the long bridge have higher mobility in the 286 and 655 Hz bending bands. The signed projection between the two vibration planes changes gradually along the scale. Both directions of coupling use the same projection. The early fall in level comes from the coupled motion of strings and wood. [Weinreich](https://www.speech.kth.se/music/5_lectures/weinreic/motion.html) describes the link between polarization and the quieter aftersound.
-- **Radiation.** The broad crown and body now contribute together at the bench. In addition to the across-rib travel times, a spread of path lengths along the ribs reduces the coherent pressure of short waves. At each resolved mode the area factor is `0.24 + 1.26 exp(−(2π f σ / 343)² / 2)`, with σ estimated as 38% of the local rib spacing. The close pickup retains the concentrated bridge motion. The projection factors are computed once and leave the mechanical return unchanged. [Ege and Boutillon](https://arxiv.org/abs/1210.5109) describe the transition from whole-board to local bending. The coefficients here are voicing estimates.
+The correction increases linearly from zero at C4 to full strength at G4. It stays constant through E5 and decreases to zero at C6. At full strength, the mass ratio increases from 0.81 to 0.925. The main compression multiplier is 0.38 and the rapid fiber stiffness multiplier is 0.47. See [Russell and Rossing](https://www.acs.psu.edu/drussell/Publications/pianohammer.pdf) for the effect of hammer properties on the force spectrum.
 
-The first section of `cargo run --offline --release --example diagnose` renders each strike from rest in Player with Room off and 100% harder felt. A 36 ms Hann window starts 5 ms after note-on. Sum stereo spectral power from 3 to 7 kHz and divide by power within 125 Hz of the nominal fundamental. The table gives the median of the individual dB ratios over all 17 keys from E4 through G♯5. Both engines ran the same measurement code.
+### Bridge response
+
+The two central regions of the long bridge have more mobility in the 286 and 655 Hz bands. The projection between the two planes of vibration changes gradually along the keyboard. Both directions of coupling use the same projection. See [Weinreich](https://www.speech.kth.se/music/5_lectures/weinreic/motion.html) for the effect on decay.
+
+### Sound pressure
+
+Path differences along the ribs decrease the pressure of short waves. For each mode, the area factor is `0.24 + 1.26 exp(−(2π f σ / 343)² / 2)`. The estimate for `σ` is 38% of the local rib spacing. This factor changes radiation only. See [Ege and Boutillon](https://arxiv.org/abs/1210.5109) for the transition from complete board motion to local motion.
+
+### Attack level
+
+The diagnostic uses **Player**, the hardest felt, and no room. Each note starts from rest.
+
+1. Apply a 36 ms Hann window that starts 5 ms after Note On.
+2. Add the spectral power of both channels from 3 to 7 kHz.
+3. Divide this sum by the stereo power within 125 Hz of the nominal fundamental.
+4. Calculate the median ratio in dB for the 17 keys from E4 to G♯5.
 
 | Lid | Velocity | `affb142` | `a6e0b4e` |
 |---|---:|---:|---:|
@@ -171,15 +465,35 @@ The first section of `cargo run --offline --release --example diagnose` renders 
 | Closed | 74 | −30.0 dB | −40.3 dB |
 | Closed | 114 | −25.3 dB | −32.9 dB |
 
-For held C4–C6 at velocity 74 with the lid open, the median level change from 5–65 ms to 365–425 ms went from −3.5 to −4.7 dB. At 965–1025 ms it went from −11.6 to −14.7 dB. The upper notes still settle more slowly than several acoustic examples. This check measures the first second and leaves later unison beats audible.
+The next check used held notes from C4 to C6 at velocity 74 with the lid open. The reference interval was 5 to 65 ms.
 
-**Adjacent-key check.** For MIDI 56–88 at velocities 20, 32, 48, 60, 74, 88, 100, 114 and 127, the 10–110 ms stereo level increased at every velocity step. With Room off and the hardest felt in Player, the largest level difference between adjacent keys fell from 4.35 to 3.69 dB with the lid open and from 5.00 to 3.74 dB with it closed. The other pickups have a tradeoff. With the lid open, the largest step in Strings at balanced felt grew from 3.94 to 4.12 dB. In Hall with the hardest felt it grew from 5.14 to 5.98 dB. The largest Hall step is from G♯4 to A4 at velocity 48.
+| Interval | Previous median change | Revised median change |
+|---|---:|---:|
+| 365–425 ms | −3.5 dB | −4.7 dB |
+| 965–1025 ms | −11.6 dB | −14.7 dB |
+
+Some upper notes lost energy more slowly than the acoustic examples. Beats between the wires can still change the level after the first second.
+
+### Adjacent keys
+
+The check used MIDI 56–88 at velocities 20, 32, 48, 60, 74, 88, 100, 114, and 127. Stereo level from 10 to 110 ms increased at each velocity step. The table gives the largest difference between adjacent keys with the room off.
+
+| Position | Felt | Lid | Before | After |
+|---|---|---|---:|---:|
+| Player | Hardest | Open | 4.35 dB | 3.69 dB |
+| Player | Hardest | Closed | 5.00 dB | 3.74 dB |
+| Strings | Balanced | Open | 3.94 dB | 4.12 dB |
+| Hall | Hardest | Open | 5.14 dB | 5.98 dB |
+
+The largest difference in **Hall** occurred between G♯4 and A4 at velocity 48.
 
 ## Pressure across the ribs and the first 32 ms
 
-The local bridge response now radiates over a strip between adjacent ribs. Each strip sums the near and far sides of a half-cosine bending profile at their respective travel times. Long waves add in phase. Short waves partially cancel, especially across the wider patches near the middle of the keyboard. A portion of the pressure still comes from the narrow region under the bridge. The rest of the panel shares the same time origin, eight frames into the strip response. The velocity fed back to the wires has no added delay. The split between local and global motion follows the reduced soundboard approach discussed by [Ege and Boutillon](https://arxiv.org/abs/1305.3057). The projected widths and relative pickup gains are estimates for this model.
+Each strip between adjacent ribs has a bending profile that follows half a cosine wave. The pressure calculation adds the near and far contributions at their respective arrival times. Long waves add in phase. Short waves can partially cancel, particularly near the middle of the keyboard.
 
-The attack section of `cargo run --release --offline --example diagnose` measures 31 isolated notes from C3 to F♯5. The first two columns below give the median fraction of attack energy between 3.5 and 8 kHz, expressed in dB relative to all frequencies in the first 32 ms with a Hann window. The last two columns give the unweighted stereo RMS from 80 to 180 ms. Both runs use Strings, open lid, Room at zero and Hammer felt at 50%. The changes include the felt, action and board together.
+Part of the pressure comes from the narrow area below the bridge. The rest of the panel uses a time reference eight frames after the start of the strip response. The velocity that returns to the wires has no additional delay. The strip widths and gains are estimates. See [Ege and Boutillon](https://arxiv.org/abs/1305.3057).
+
+The attack check uses 31 notes from C3 to F♯5 in **Strings** with open lid, balanced felt, and no room. Each attack column gives the median energy from 3.5 to 8 kHz relative to total energy in dB. The Hann window covers the first 32 ms. Each body column gives the unweighted stereo RMS level from 80 to 180 ms.
 
 | Velocity | Attack at `1f4a03e` | Revised attack | Body at `1f4a03e` | Revised body |
 |---:|---:|---:|---:|---:|
@@ -187,11 +501,13 @@ The attack section of `cargo run --release --offline --example diagnose` measure
 | 82 | −29.2 dB | −36.9 dB | −28.1 dBFS | −28.5 dBFS |
 | 112 | −27.1 dB | −31.3 dB | −21.3 dBFS | −21.9 dBFS |
 
-This check helps separate a change in the short, bright edge from simply turning the instrument down. It cannot establish whether the touch or timbre matches a particular piano.
+The change in the attack was larger than the change in the body. The two builds differ in felt, action, and board response. This comparison cannot isolate the effect of one change.
 
 ## Touch and sustain in Strings
 
-Run `cargo run --release --offline --example diagnose` to measure the current engine without a MIDI controller, audio device or reference files. The touch section uses the Strings position with lid open, default felt and Room at zero. The input velocities are after any controller mapping. The first two rows average the gain in dB across the twelve pitches in each octave over the first 125 ms. The held-note rows compare 100 ms windows beginning at 1 s and at note-on, with velocity 85, key held and pedals up.
+Run the [full diagnostic program](development.md#diagnostics) for the current results. This check uses **Strings**, an open lid, balanced felt, and no room. All velocities refer to the input after the MIDI curve.
+
+The first two rows give the mean increase in dB across each octave during the first 125 ms. The other rows compare 100 ms intervals that start at Note On and one second later. The key stays down at velocity 85 with the pedals up.
 
 | Measurement | v0.6 | v0.7 | v0.8 |
 |---|---:|---:|---:|
@@ -201,17 +517,27 @@ Run `cargo run --release --offline --example diagnose` to measure the current en
 | G5 at one second | −38.9 dB | −11.8 dB | −10.5 dB |
 | C6 at one second | −35.3 dB | −14.2 dB | −11.1 dB |
 
-These changes describe the simulation. They are not target decay times measured on a CFX. Beats still move the level around. Some of the improvement comes from shifting deep cancellations away from the first second. Compare several time windows before inferring total sustain.
+A second check holds each note from C4 to C7 for five seconds at velocity 120 with the pedals up. From 0.5 s, the check compares each 100 ms stereo RMS level with the lowest previous level.
 
-The five-second check holds C4 through C7 individually at velocity 120 with the pedals up. From 0.5 s onwards, compare each 100 ms stereo RMS window to the lowest previous window. The largest recovery per note had a median of 5.1 dB in 0.7 and 0.3 dB in 0.8. The count of notes recovering by at least 6 dB fell from 14 to 4 out of 37. This checks for deep cancellations. Real strings also beat, and a smaller recovery alone does not establish a closer acoustic match.
+| Recovery after a decrease in level | v0.7 | v0.8 |
+|---|---:|---:|
+| Median of the maximum recovery for each note | 5.1 dB | 0.3 dB |
+| Notes with a recovery of 6 dB or more | 14 of 37 | 4 of 37 |
 
-For listening, the Adagio passages in tracks 5, 14 and 17 of [Bavouzet’s Haydn sonatas, volume 9](https://www.chandos.net/products/catalogue/CHAN%2020131) contain exposed attacks and longer decays on a Yamaha CFX. The opening rolled chord in the track 14 preview helped reveal how quickly the simulated upper partials disappeared despite a similar change in overall level. The hall, microphone positions and playing dynamics are uncontrolled. The dry simulation still loses some high-frequency detail sooner than the recording. The app and tests contain no audio from those references.
+Beats can move a low level to a different time. A smaller recovery does not establish a longer total decay. Compare several intervals.
+
+Tracks 5, 14, and 17 of [Bavouzet’s Haydn sonatas, volume 9](https://www.chandos.net/products/catalogue/CHAN%2020131) contain exposed notes on a CFX. In the opening chord of track 14, the upper partials continued longer than in the dry simulation. The room, microphone positions, and velocities differed.
 
 ## Bass and room checks
 
-The comparison uses the [recorded CFX bass scale, Online Resource 1](https://assets-eu.researchsquare.com/files/rs-9307819/v1/10fbed9d91e7f1e13d0a0fd5.wav) accompanying [Tominaga and Sato](https://doi.org/10.21203/rs.3.rs-9307819/v1). It was used only for listening and measurement. The app and diagnostic do not load the recording. The simulation plays MIDI 21–46 at velocity 116 in v0.6 and 125 in earlier versions, both approximately 5 m/s, at half-second intervals. The v0.7 diagnostic uses velocity 116 for this scale. The tables below retain the historical results for the indicated releases.
+The reference is the [recorded CFX bass scale](https://assets-eu.researchsquare.com/files/rs-9307819/v1/10fbed9d91e7f1e13d0a0fd5.wav) from [Tominaga and Sato](https://doi.org/10.21203/rs.3.rs-9307819/v1). The recording has a sample rate of 44.1 kHz. The simulation uses 48 kHz. The recording includes room reflections and some overlap between notes.
 
-For each note, a Hann window covers 440 ms starting at the nominal onset. Sum both channels’ squared Fourier magnitudes in each band, divide by total spectral energy, then average the dB ratios across the 26 notes. The reference uses its native 44.1 kHz rate and the simulation runs at 48 kHz. Microphones, room, key releases and tuning are not identical.
+The simulation plays MIDI 21–46 at intervals of 0.5 s. Versions before 0.6 used velocity 125. Versions 0.6 and 0.7 used 116. Both settings gave approximately 5 m/s with the applicable velocity curve.
+
+1. Apply a 440 ms Hann window from the start of each note.
+2. Add the squared Fourier magnitudes of both channels in each band.
+3. Divide each sum by the total spectral energy for that note.
+4. Calculate the mean of the ratios in dB for the 26 notes.
 
 | Band in Hz | Recorded CFX | v0.4 dry | v0.5 dry | v0.6 dry | v0.8 dry |
 |---|---:|---:|---:|---:| ---: |
@@ -223,15 +549,22 @@ For each note, a Hann window covers 440 ms starting at the nominal onset. Sum bo
 | 1920–3840 | −18.1 | −16.8 | −20.2 | −17.5 | −18.9 |
 | 3840–7680 | −33.3 | −33.5 | −36.9 | −32.3 | −32.4 |
 
-All builds in the table were rendered in Player with the lid open and Room at zero. The older v0.4 report used 46% Room. This bass scale informed the voicing. The recording contains some overlap between adjacent strikes and a real room. The v0.5 voicing trades away some sustained high-frequency energy on hard bass notes. The first 45 ms of the simulated scale at velocity 125 averaged −20.7 dBFS in v0.4 and v0.5. At velocity 80 the first 30 ms across MIDI 21–47 fell from −27.8 to −29.4 dBFS while the 200–300 ms average stayed within 0.1 dB.
+All simulation columns use **Player**, an open lid, and no room. The separate original report for version 0.4 used 46% room. The levels have no absolute sound pressure calibration.
 
-In v0.6 the first 30 ms of MIDI 21–47 at velocity 80 average −27.5 dBFS. In a separate dry test at velocity 126, the first 100 ms of A1 increased from −20.3 to −17.3 dBFS, including the 1 dB reduction in master gain. These are simulated output levels. There is no absolute sound pressure calibration.
+| Measurement | v0.4 | v0.5 | v0.6 |
+|---|---:|---:|---:|
+| Bass scale, velocity 125, first 45 ms | −20.7 dBFS | −20.7 dBFS | — |
+| MIDI 21–47, velocity 80, first 30 ms | −27.8 dBFS | −29.4 dBFS | −27.5 dBFS |
+
+At velocity 80, the mean from 200 to 300 ms changed by less than 0.1 dB between versions 0.4 and 0.5. In a separate dry check, A1 at velocity 126 increased from −20.3 to −17.3 dBFS in the first 100 ms. This result includes a 1 dB decrease in master gain.
 
 ## Repeated notes and touch
 
-The public previews of [Jean-Efflam Bavouzet’s Haydn sonatas, volume 9](https://www.chandos.net/products/catalogue/CHAN%2020131) feature a Yamaha CFX at Potton Hall. The repeated notes below come from track 2 near 57.23 s and track 10 near 10.63 and 25.48 s, timed from the preview starts. These are short passages in performances. Velocity, pedal, microphone response, hall and overlapping notes are uncontrolled. The recorded instrument may differ from the 2022 model.
+The references are the previews of [Jean-Efflam Bavouzet’s Haydn sonatas, volume 9](https://www.chandos.net/products/catalogue/CHAN%2020131) at Potton Hall. Track 2 contains repeated notes near 57.23 s. Track 10 contains them near 10.63 and 25.48 s. Times start at the beginning of each preview. The velocities and pedal positions are unknown.
 
-The offline diagnostic plays each pitch seven times, 175 ms apart, releasing the key after 116.7 ms. The wire state carries through each group. Velocities are 40, 40, 75, 75, 114, 114 and 114. Measure both channels under a Hann window over the first 80 ms of each strike. Sum energy around each multiple k of the nominal equal-tempered pitch f within ±(24 + 0.004k²f) Hz. The table averages dB relative to the fundamental across two quiet or three accented attacks. The matching simulation velocities are listening choices.
+The diagnostic plays each note seven times at intervals of 175 ms. Each release occurs after 116.7 ms. The velocities are 40, 40, 75, 75, 114, 114, and 114. Wire motion continues between strikes.
+
+The measurement uses both channels and a Hann window for the first 80 ms. For partial `k` and nominal equal temperament frequency `f`, the band is `kf ± (24 + 0.004k²f)` Hz. The table gives the mean level relative to the fundamental for two soft strikes or three accents.
 
 | Passage | Third partial in recording | v0.5 dry | v0.6 dry | v0.8 dry |
 |---|---:|---:|---:| ---: |
@@ -239,15 +572,24 @@ The offline diagnostic plays each pitch seven times, 175 ms apart, releasing the
 | G5, accented | −19 dB | −31 dB | −15 dB | −19 dB |
 | C6, accented | −21 dB | −42 dB | −26 dB | −24 dB |
 
-The three individual G5 accents still vary considerably.
+The three G5 accents differed. In version 0.6, the third partial increased from approximately −31 to −15 dB as velocity increased. In version 0.5, it decreased from −27 to −31 dB. The fourth partial of quiet F5 changed from −30 to −39 dB. The recorded value was −42 dB.
 
-In 0.6 the third partial of G5 rose from about −31 dB at low velocity to −15 dB at high velocity. In v0.5 it went from −27 to −31 dB. C6 retains too little of this partial on hard strokes. Quiet F5 overshoots it, though the fourth partial there moved from −30 to −39 dB, closer to the recording’s −42 dB. The recorded passages informed the adjustments, so these are calibration checks. They do not measure how reliably someone could distinguish the simulation from a piano.
+The recordings helped set the model parameters. They cannot provide an independent check of these adjustments.
 
 ## Treble checks
 
-The first four public previews of [Jean-Efflam Bavouzet’s Haydn sonatas, volume 7](https://www.chandos.net/products/catalogue/CHAN%2010998) provide an additional listening reference. The label identifies the acoustic CFX and Potton Hall. Track 4 opens with an exposed B5 and a quieter lower voice. In an early window the second, third and fourth partials of B5 were roughly 21, 31 and 45 dB below the main pitch. In a dry velocity-70 strike they were roughly 22, 20 and 22 dB below it in v0.4 and 21, 30 and 34 dB below it in v0.5. The touch, microphones, room and recording chain are unknown. This is a listening guide, not an isolated-key calibration.
+The first four previews of [Jean-Efflam Bavouzet’s Haydn sonatas, volume 7](https://www.chandos.net/products/catalogue/CHAN%2010998) give a second CFX reference at Potton Hall. Track 4 starts with B5 and a quieter lower note. The table gives approximate levels relative to the fundamental early in the note. The simulations used velocity 70 without room reflections.
 
-The diagnostic uses a Hann window over 10–100 ms of each simulated note. The first metric averages the dB fraction of total energy above 2.6 times nominal pitch across MIDI 69–93. The second reports the largest ratio on MIDI 84–108 of energy above 1.7 times pitch to energy within 6% of pitch. The two ranges overlap intentionally.
+| Source | Second partial | Third partial | Fourth partial |
+|---|---:|---:|---:|
+| Recording | −21 dB | −31 dB | −45 dB |
+| v0.4 | −22 dB | −20 dB | −22 dB |
+| v0.5 | −21 dB | −30 dB | −34 dB |
+
+The diagnostic uses a Hann window from 10 to 100 ms. The two measurements use different groups of keys.
+
+- **Mean upper energy** uses MIDI 69–93. It gives the mean fraction of total energy above 2.6 times the nominal frequency in dB.
+- **Strongest overtone ratio** uses MIDI 84–108. It compares energy above 1.7 times the nominal frequency with energy within 6% of that frequency. The table gives the largest ratio.
 
 | Metric | MIDI velocity | v0.4 dry | v0.5 dry | v0.6 dry | v0.8 dry |
 |---|---:|---:|---:|---:| ---: |
@@ -256,24 +598,41 @@ The diagnostic uses a Hann window over 10–100 ms of each simulated note. The f
 | Strongest overtone ratio | 40 | +5.1 dB | −20.3 dB | −20.1 dB | −15.7 dB |
 | Strongest overtone ratio | 70 | −0.2 dB | −23.0 dB | −17.5 dB | −12.4 dB |
 
-The strongest overtone ratio at velocity 70 increased in 0.8. The top octave remains sensitive to the strike position, contact parameters and stereo cancellation.
+At velocity 70, the maximum ratio increased in version 0.8. Strike position, felt contact, and stereo cancellation have a large effect on the highest octave.
 
-The optional room check still compares Room at 0% and 46% on all 88 keys at velocity 80. It measures level changes over the first third of a second to flag unevenness. All voicing comparisons above exclude room returns.
+A separate room check compares 0% and 46% room on all 88 keys at velocity 80. It measures the level change in the first third of a second.
 
 ## Capturing the live signal
 
-The macOS host taps each stereo block after the master volume and soft knee, before device conversion. Following [Apple’s guidance on render callbacks](https://developer.apple.com/library/archive/qa/qa1715/_index.html), capture uses a preallocated ring of 262,144 stereo frames. A single producer writes two packed float bit patterns per frame. It publishes the whole block with one release operation. The writer acquires that count before reading, and publishes its read position after writing. A stop clears the active bit in the same word as the frame count. A per-take tag prevents a late block from entering a later recording.
+The [recorder](../src/mac/recording.rs) receives stereo frames after volume control and peak limitation, before device conversion. It uses a circular buffer of 262,144 frames. See [Apple’s guidance on render callbacks](https://developer.apple.com/library/archive/qa/qa1715/_index.html).
 
-Only the writer creates files, quantizes samples and updates the [extensible PCM header](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible). It refreshes the length roughly once per second and finalizes all published frames at stop. The 24-bit capture preserves quiet tails for comparison without normalizing each take. The offline scores keep their original 16-bit WAV format.
+The audio callback stores two floating-point bit patterns per frame. One release operation publishes the frame count for the complete block. The writer uses an acquire operation before it reads the frames. After the write, it publishes the read position.
+
+A stop request clears the active bit in the word that contains the frame count. A separate identifier for each take prevents a late block from entering the next take.
+
+Only the writer creates files, converts samples to 24-bit PCM, and updates the [WAV header](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible). It updates the length approximately once per second. At stop, it completes all published frames. The writer does not normalize the recording. Offline scores use 16-bit PCM.
 
 ## Real-time checks
 
-In a local 0.8 release build, a one-second render with 128-frame blocks, Strings, Room at zero and full sustain took about 0.29 seconds for eight notes at velocity 90. Twenty notes took about 0.38 seconds. The test held notes starting at MIDI 60, moving up 17 keys per note and wrapping at the ends. These are offline timings on one Apple silicon Mac. Process scheduling and device buffer sizes also matter. All 88 keys struck on one frame occasionally needed about 3.4 ms for an attack block, over the 2.67 ms budget at that block size.
+A historical version 0.8 check used an Apple silicon Mac and a release build. The check used **Strings**, full sustain, velocity 90, no room, and blocks of 128 frames. The first note was MIDI 60. Each subsequent note advanced 17 keys with wraparound.
 
-The macOS host needs [CoreMIDI timestamps](https://developer.apple.com/documentation/coremidi/miditimestamp) and the Core Audio host clock to position live events in a block. The standard library does not expose this time base. The native bindings declare two clock queries and read an unaligned 64-bit timestamp from the OS-owned packet. All queue operations, scheduling and sound generation remain safe Rust.
+One second of audio took approximately 0.29 s for eight notes and 0.38 s for 20 notes. With 88 simultaneous strikes, some blocks took approximately 3.4 ms. The available time was 2.67 ms per block. The [current timing program](development.md#processing-time) distributes notes evenly across the keyboard.
+
+The macOS host uses [CoreMIDI timestamps](https://developer.apple.com/documentation/coremidi/miditimestamp) and two Core Audio clock queries. Native code reads the unaligned 64-bit timestamp from the system packet. Safe Rust handles the queue, event timing, and sound calculation. See [architecture and safety](development.md#architecture-and-safety).
 
 ## How to judge progress
 
-The automated checks cover isolated hammer and transverse string energy, scale consistency, room decay and isolation, 88-key audibility, pitch near A4, level response, pedal isolation and re-pedalling, bridge transfer, longitudinal excitation, pickup arrival times and switching, lid filtering, deterministic block splitting, front and rear duplex response, the change in the third partial with repeated strikes, extreme restrikes and reset. These tests establish behavior and numerical robustness. They cannot establish perceptual equivalence.
+Automated tests check energy, tuning, audible output on all keys, and the response to velocity. They also check the pedals, bridge transfer, longitudinal vibration, duplex segments, and repeated strikes. Other tests cover receiver delays, position changes, lid response, room decay, block boundaries, and reset.
 
-The largest unknowns are the actual CFX scale, hammer force curves by velocity, mobility through the bridges, and directional radiation with each lid position. The top octave at low velocity is especially sensitive to the felt estimates. A useful next calibration pass would measure a specific instrument across pitches and dynamics, including damper releases, sympathetically ringing intervals and repeated notes. Compare onset spectra, partial offsets, beating rates, decay slopes and stereo coherence. Validate on held-out passages with level-matched blind listening. Measurements could inform parameters while keeping playback entirely procedural.
+The largest uncertainties are the CFX string dimensions, hammer force curves, bridge mobility, and directional radiation. Soft strikes in the highest octave are particularly sensitive to the felt parameters.
+
+For an independent comparison, use this procedure.
+
+1. Record one instrument at known velocities and microphone positions.
+2. Include releases, repeated notes, and intervals that cause sympathetic vibration.
+3. Compare the initial spectra, partial frequencies, beat rates, decay rates, and stereo coherence.
+4. Keep separate passages for the final comparison.
+5. Match the playback levels.
+6. Do a blind listening test with the separate passages.
+
+Numerical tests alone cannot show that a listener hears the same sound from both instruments.

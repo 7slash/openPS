@@ -1,81 +1,159 @@
-# Developing openPS
+# Developer guide
 
-[Back to openPS](../README.md) · [Rendering](#run-render-and-test) · [Diagnostics](#diagnostics) · [Audio tests](#audio-device-tests) · [Artwork](#piano-artwork) · [Architecture](#architecture-and-safety)
+[openPS](../README.md) · [Build](#build-the-mac-app) · [Offline audio](#offline-scores) · [Diagnostics](#diagnostics) · [Device tests](#audio-device-tests) · [Architecture and safety](#architecture-and-safety)
 
-Run these commands from the repository root.
+Run all commands from the root directory of the repository.
 
 ## Build the Mac app
 
-Use a current stable Rust toolchain with edition 2024 support. The desktop host needs macOS 11 or newer and Apple's command line developer tools. Cargo needs no downloads for this project.
+The desktop application requires macOS 11 or later and the Apple Command Line Tools. Use a stable Rust toolchain that supports the 2024 edition. Cargo does not need network access for this project.
 
-```sh
-cargo build --release --offline
-cargo run --release --offline --example bundle
-```
+1. Build the executable.
 
-The second command builds a locally signed application for the current Mac architecture. It uses the built-in sips, iconutil and codesign tools and requires a regular macOS session. No signing identity or network is required. The app has no installer or notarization.
+   ```sh
+   cargo build --release --offline
+   ```
+
+2. To make a local application bundle, run this command in a macOS user session.
+
+   ```sh
+   cargo run --release --offline --example bundle
+   ```
+
+3. Make sure that the output path is `dist/openPS.app`.
+
+The [bundle program](../examples/bundle.rs) creates the icon and uses the [macOS bundle layout](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle). It uses `sips`, `iconutil`, and `codesign`. The local bundle has an ad hoc signature for the current architecture. This procedure does not include Developer ID signing or notarization.
 
 ## Run, render and test
 
+To start the application from the terminal, run this command.
+
 ```sh
 cargo run --release --offline
+```
+
+To make an image of the window without a visible window, run this command on macOS.
+
+```sh
+cargo run --release --offline -- --preview
+```
+
+The default file name is `openps-preview.png`. To use a different path, set `OPENPS_PREVIEW` before you run the command.
+
+### Offline scores
+
+**CAUTION**
+
+Each command replaces the output file. Use a different file name for each result that you must keep.
+
+Select one command from the examples below. The engine writes a 48 kHz, 16-bit stereo PCM WAV file without an audio device.
+
+```sh
 cargo run --release --offline -- --render demo.wav
 cargo run --release --offline -- --singles single-keys.wav
 cargo run --release --offline -- --study study.wav
-cargo run --release --offline -- --study study-room.wav 38
 cargo run --release --offline -- --concert december-light.wav
+```
+
+| Option | Duration | Position | Hammer felt | Material |
+|---|---:|---|---|---|
+| `--render` | 15 s | Strings | Balanced | Short demonstration |
+| `--singles` | 24 s | Player | 100% harder | Individual notes without pedal |
+| `--study` | 19 s | Strings | Balanced | Treble, bass, and chords |
+| `--concert` | 37 s | Player | Balanced | [December Light](../src/offline/concert.rs), a solo in 6/8 at 92% volume |
+
+For `--singles`, `--study`, and `--concert`, the first optional number after the path sets **Room**. The second sets **Lid position**. Use integers from 0 to 100. The lid starts fully open. The default room level is 68% for `--concert` and 0% for the other two scores.
+
+The first example uses 38% room with the lid open. The second uses 68% room with the lid closed.
+
+```sh
+cargo run --release --offline -- --study study-room.wav 38
 cargo run --release --offline -- --concert december-light-closed.wav 68 0
-cargo run --release --offline -- --preview
-cargo test --offline
-cargo run --release --offline --example diagnose
-cargo run --release --offline --example diagnose -- --balance > target/balance.csv
-cargo run --release --offline --example timing
-cargo clippy --offline --all-targets -- -D warnings
 ```
 
 ### Listening studies
 
-For a quick listen, `--singles` plays one key at a time for 24 seconds. It uses Player with 100% harder felt, an open lid, no pedal and no room. Listen to C4, E4, G4, A4, C5, E5, G5 and C6 at velocity 74. From 13.38 seconds, A4 and E5 each repeat at velocities 48, 74 and 114. The same gain applies to the entire file. Pass `0 0` after the filename for the closed lid, or `38 100` for Room at 38% with the lid open.
+Keep the playback level constant between files.
+
+| Score | Time | What to compare |
+|---|---|---|
+| `--singles` | Start | C4, E4, G4, A4, C5, E5, G5, and C6 at velocity 74 |
+| `--singles` | 12.98 s | A4 and E5 at velocities 48, 74, and 114 |
+| `--study` | Start | Repeated F5 and the subsequent higher notes |
+| `--study` | 3.2 s | Fast notes above a sustained A1 |
+| `--study` | 6.2 s and 18.1 s | Rolled chords and final release |
+| `--concert` | Start and 17 s | Balance between the bass and melody before and during the wider chords |
+| `--concert` | 24 s and 35.34 s | Return of the soft pedal and final pedal release |
 
 ### Diagnostics
 
-Use `--balance` to measure all 88 notes at nine fixed MIDI velocities. It prints [stereo levels for six time windows](research.md#repeat-the-measurements) as CSV. Use `--releases` for just the dry release and undamped decay checks.
+Run the automated tests. Then run the static analysis.
 
-The [diagnostic program](../examples/diagnose.rs) opens with dry releases and [isolated strikes at the bench](model.md#single-notes-at-the-bench), then checks [low chords and treble decay](model.md#balance-at-the-wound-bass-break). It also measures the first 32 ms of the attack separately from the body of the note, compares accent levels and held notes in Strings, measures the simulated bass spectrum, tracks the first four partials through repeated soft, medium and hard strikes, checks treble overtone balance and compares dry and wet strikes in each position. The [action balance check](model.md#action-balance-at-the-player) tracks the low thump beneath a treble note at all three positions with Room at 38%. The program runs offline with no audio device or reference files. See the [attack measurements](model.md#pressure-across-the-ribs-and-the-first-32-ms) and [calibration results and limitations](model.md#touch-and-sustain-in-strings).
+```sh
+cargo test --offline
+cargo clippy --offline --all-targets -- -D warnings
+```
 
-The [timing example](../examples/timing.rs) measures how long the engine takes to render 128-frame blocks after a simultaneous strike of 8, 20, 40 or 88 keys with full sustain. It checks both Strings with balanced felt and no room, and Player with 100% harder felt and Room at 38%. It reports the slowest block and how many took longer than 2.67 ms. It runs without audio hardware. Compare release builds with similar background load.
+Use the [diagnostic program](../examples/diagnose.rs) for acoustic measurements. It requires no audio device or reference recordings.
 
-### Offline scores
+```sh
+cargo run --release --offline --example diagnose
+cargo run --release --offline --example diagnose -- --releases
+cargo run --release --offline --example diagnose -- --balance > target/balance.csv
+```
 
-The 37-second concert demo, [*December Light*](../src/offline/concert.rs), is an original solo in 6/8. It uses Player, Volume 92% and Room 68%. Listen for the single-line pickup, bass and melody balance, the wider chords from 17 seconds and the una corda return at 24 seconds. The last pedal release is at 35.34 seconds. All sound comes from the piano engine.
+| Option | Result |
+|---|---|
+| No option | Full set of measurements for the action, strings, soundboard, and room |
+| `--releases` | Release with the room off and decay of notes without dampers |
+| `--balance` | CSV data for [six time intervals](research.md#repeat-the-measurements), 88 keys, and nine velocities |
 
-The 19-second listening study uses Strings. Room defaults to zero. Compare the repeated F5 and climbing treble at the start, the run above a sustained A1 at 3.2 seconds, rolled chords from 6.2 seconds, and the final release at 18.1 seconds. Keep the playback level fixed between renders.
+For a change in tone, compare the [first 32 ms](model.md#pressure-across-the-ribs-and-the-first-32-ms) with the [sustained sound](model.md#touch-and-sustain-in-strings). For a mechanical sound below a treble note, check the [action](model.md#action-balance-at-the-player). For a change in level between adjacent notes, check [individual notes](model.md#single-notes-at-the-bench) and the [bass transition](model.md#balance-at-the-wound-bass-break).
 
-Both scores accept an optional Room percentage followed by an optional Lid percentage, each from 0 to 100. The default is fully open. Use `68 0` for the same solo with the lid closed, or `0 50` for a dry render with the lid halfway up. These options apply only to the render. Each WAV command overwrites the specified output file.
+### Processing time
 
-The render command writes a 15-second, 48 kHz stereo PCM performance to the specified file, replacing it if it already exists. The offline path uses the portable engine. The preview command renders the window offscreen to openps-preview.png on macOS. Set OPENPS_PREVIEW to choose another path.
+Run the [timing program](../examples/timing.rs) with approximately the same system load for each build.
+
+```sh
+cargo run --release --offline --example timing
+```
+
+The program strikes 8, 20, 40, or 88 keys simultaneously at velocity 90 with full sustain. It uses **Strings** with balanced felt and no room. It repeats the test in **Player** with the hardest felt and 38% room.
+
+At 48 kHz, the time available for 128 frames is approximately 2.67 ms. Check `max` for the longest time and `late` for the number of blocks that exceeded this limit. The program measures the engine only.
 
 ### Audio device tests
 
-On macOS, the regular suite plays a repeated note with pedal through both the MIDI queue and the offline engine. It checks the two stereo signals sample by sample, then checks the saved 24-bit take against the same signal. This runs without audio hardware.
+On macOS, the regular test suite compares a repeated note with pedal through two paths. It compares the MIDI queue output with the offline output one sample at a time. It also checks the 24-bit recording. These tests do not use audio hardware.
 
-An additional opt-in test opens CoreMIDI and runs the actual audio callback. It injects a note into the input queue, captures a take in a temporary directory and replaces the output with silence before returning each buffer.
+The two optional tests use the audio device. They replace the output with silence before the callback returns each buffer.
 
-```sh
-cargo test --offline --bin openps native_host_callbacks -- --ignored --nocapture
-```
+1. To check CoreMIDI and the audio callback, run this command.
 
-To check a complete MIDI performance against the audio device's buffer deadlines, supply a local file to the release test. Allow the full playing time. This test also silences the output. It reports late buffers and checks the final key and pedal state.
+   ```sh
+   cargo test --offline --bin openps native_host_callbacks -- --ignored --nocapture
+   ```
 
-```sh
-OPENPS_TEST_MIDI="/path/to/performance.mid" cargo test --release --offline --bin openps native_midi_file_playback -- --ignored --nocapture
-```
+   The test puts a note in the queue and saves a take in a temporary directory.
+
+2. For a complete performance, replace the example path with the path to a local MIDI file.
+
+   ```sh
+   OPENPS_TEST_MIDI="/path/to/performance.mid" cargo test --release --offline --bin openps native_midi_file_playback -- --ignored --nocapture
+   ```
+
+3. Wait for the full duration of the performance.
+4. Check the number of late buffers and the final state of the keys and pedals.
 
 ## Piano artwork
 
-The [concert grand model](../art/cfx/README.md) is built in SolidCraft and lit offline in Blender. The app embeds two camera angles and three lid positions per angle. The [drawing code](../src/mac/grand.rs) loads each portrait and its matching highlight coordinates on demand. It caches a bitmap at the display's pixel scale and draws the active keys and individual strings over it. These assets stay on the UI thread.
+A normal build uses the images and coordinates in the repository. Each of the two camera angles has three lid positions. The [drawing code](../src/mac/grand.rs) loads each image and its coordinates when necessary. The user interface thread keeps a bitmap at the display resolution and draws the active keys and individual strings.
 
-A normal build uses the checked-in assets. To regenerate them on macOS with SolidCraft and Blender installed, run the following from the project root. The last command replaces the six PNG and `.marks` pairs under `macos/grand` and tests them.
+**CAUTION**
+
+The last command replaces all six PNG files and their `.marks` files in `macos/grand`.
+
+To make new images, use macOS with SolidCraft and Blender. See the [model instructions](../art/cfx/README.md) for the configuration.
 
 ```sh
 sh art/cfx/build.sh
@@ -85,10 +163,52 @@ sh art/cfx/app.sh
 
 ## Architecture and safety
 
-- [Piano](../src/lib.rs) owns its preallocated state. Call note_on, note_off or note_off_with_velocity, pedal and configure between calls to render. A future plug-in host can split a block at MIDI event offsets. The current engine runs at 48 kHz. DAW wrappers, arbitrary host rates and Windows and Linux desktop hosts remain future work.
-- [String and action mechanics](../src/strings.rs), [damper contact](../src/strings/damper.rs), [pedal linkages](../src/pedals.rs) and [the board and room](../src/acoustics.rs) are part of the safe Rust library. The library forbids unsafe code. The [input queue](../src/input.rs), [controls](../src/mac/ui.rs) and [drawing of the instrument](../src/mac/grand.rs) are safe Rust too.
-- The four native bindings in [src/mac](../src/mac) are the only code that uses unsafe Rust. The standard library does not expose native windows, drawing, MIDI or audio callbacks. Direct interoperation with Apple APIs requires declaring their ABIs, sending typed Objective-C messages and borrowing OS-owned buffers. Each boundary documents its lifetime and layout assumptions. The app bundles no third-party libraries, artwork, fonts or sound assets.
-- [window.rs](../src/mac/window.rs) registers an NSView on the main thread. [canvas.rs](../src/mac/canvas.rs) lends a drawing context for one call and uses system UI fonts. See Apple's [Objective-C messaging](https://developer.apple.com/documentation/objectivec/objc_msgsend), [Core Graphics](https://developer.apple.com/documentation/coregraphics/cgcontext) and [Core Text](https://developer.apple.com/documentation/coretext/ctlinedraw(_:_:)) documentation.
-- The [file reader](../src/mac/player/smf.rs) merges tracks on a worker thread. The [player](../src/mac/player.rs) schedules events by rendered frame. The UI prepares seeks and reclaims retired playback state through atomic pointer swaps in [audio.rs](../src/mac/audio.rs). File loading, allocation and seeking through past events stay outside the audio callback.
-- [audio.rs](../src/mac/audio.rs) installs the [default output Audio Unit](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/CoreAudioOverview/SystemAudioUnits/SystemAudioUnits.html), validates the stereo buffer and grants one callback access to its owned engine. [midi.rs](../src/mac/midi.rs) receives [CoreMIDI event lists](https://developer.apple.com/documentation/coremidi/midieventlist) with a capture-free [Apple block](https://clang.llvm.org/docs/Block-ABI-Apple.html). The bounded input queue avoids waiting or allocating in either callback. Overflow triggers an all-sound-off reset.
-- [bundle.rs](../examples/bundle.rs) generates the icon and follows the [macOS bundle layout](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle). All files in dist and target are generated locally.
+The [Rust library](../src/lib.rs) calculates the sound. The macOS host supplies events and audio buffers. Live playback and offline output use the same `Piano` type at 48 kHz. The project does not include a DAW plug-in or a desktop host for Windows or Linux.
+
+### Engine interface
+
+Each `Piano` instance owns its memory. One stereo frame contains two `f32` values.
+
+1. Call `Piano::new` before the first audio callback.
+2. Call `configure` to set the initial controls.
+3. Call `render` for the frames before the next event.
+4. At the event frame, call the applicable method from the table.
+5. Repeat steps 3 and 4 for the remaining events.
+6. Call `render` for the remaining frames in the buffer.
+
+| Event | Method |
+|---|---|
+| Key strike | `note_on` |
+| Key release | `note_off` or `note_off_with_velocity` |
+| Pedal movement | `pedal` |
+| Change to a control | `configure` |
+| Immediate stop | `silence` |
+
+The library prohibits unsafe Rust. It contains the [strings and action](../src/strings.rs), [dampers](../src/strings/damper.rs), [pedals](../src/pedals.rs), and [acoustics](../src/acoustics.rs). The [input queue](../src/input.rs), [controls](../src/mac/ui.rs), and [piano display](../src/mac/grand.rs) also use safe Rust.
+
+### MIDI timing
+
+The host uses [CoreMIDI timestamps](https://developer.apple.com/documentation/coremidi/miditimestamp) and the Core Audio clock. The host puts each live event from the previous interval at the same offset in the next block. This preserves the spacing between notes and can add one buffer of delay.
+
+The host puts older events and events without timestamps at the first available frame in queue order. It limits future timestamps to the end of the block. If the fixed capacity queue overflows, the host stops all sound.
+
+The [file reader](../src/mac/player/smf.rs) merges tracks on a worker thread. The [player](../src/mac/player.rs) schedules events by audio frame. The user interface prepares the state for a change of position. Atomic pointer exchanges transfer ownership of playback data. The user interface releases the old data.
+
+### Native interfaces
+
+Only four modules use unsafe Rust. The host needs these interfaces for system calls, Objective-C messages, and access to memory that macOS owns.
+
+| Module | Responsibility | Check before a change |
+|---|---|---|
+| [window.rs](../src/mac/window.rs) | Register an `NSView` on the main thread. | Check each [Objective-C message](https://developer.apple.com/documentation/objectivec/objc_msgsend) against its argument and return types. |
+| [canvas.rs](../src/mac/canvas.rs) | Draw with [Core Graphics](https://developer.apple.com/documentation/coregraphics/cgcontext) and [Core Text](https://developer.apple.com/documentation/coretext/ctlinedraw(_:_:)). | Use the graphics context only during the drawing call. |
+| [midi.rs](../src/mac/midi.rs) | Receive [CoreMIDI event lists](https://developer.apple.com/documentation/coremidi/midieventlist) with an [Apple block](https://clang.llvm.org/docs/Block-ABI-Apple.html) without captured data. | Check the packet layout and the alignment of the timestamp. |
+| [audio.rs](../src/mac/audio.rs) | Connect the [default output Audio Unit](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/CoreAudioOverview/SystemAudioUnits/SystemAudioUnits.html) to the engine. | Check the stereo buffer size. Give only one callback access to the engine at a time. |
+
+### Callback restrictions
+
+- Do not allocate memory or wait for another thread in the audio or MIDI callback.
+- Keep file access and the search through previous MIDI events outside the audio callback.
+- Keep image data on the user interface thread.
+- Use the [recording buffer](model.md#capturing-the-live-signal) to transfer audio to the file writer.
+- Check the memory layout and lifetime assumptions in the applicable module before you change a native interface.

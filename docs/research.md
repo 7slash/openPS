@@ -2,6 +2,12 @@
 
 Use this log to connect a listening observation to its sources, baseline revision, experiment, decision and remaining uncertainty. Keep recordings outside the build. Evidence about the response of one piano does not establish a target level for another.
 
+## 2026-12-23 · DAW readiness assessment
+
+At `f9b3778` the Rust piano already accepts events between render calls. The model runs at 48 kHz. The standalone Mac host owns the output device and shares some controls and window state across the process. A plug-in needs independent instance state, timed events from the host, rate handling, parameter automation, session recall and offline bounce tests. The [existing timing measurements](model.md#real-time-checks) warrant testing dense attacks at small buffers.
+
+For a Mac-first prototype, evaluate a stereo Audio Unit instrument inside the existing app. [Apple's extension documentation](https://developer.apple.com/documentation/avfaudio/creating-an-audio-unit-extension) describes the AUv3 target. [Apple lists compatible hosts](https://support.apple.com/en-us/102239) and [Ableton lists AUv3 support from Live 11.2 on Mac](https://help.ableton.com/hc/en-us/articles/5937501570460-Supported-Plug-in-Formats). For wider compatibility the [VST3 SDK license](https://github.com/steinbergmedia/vst3sdk/blob/master/LICENSE.txt) requires preserving its notices. No SDK or framework added and no DAW compatibility tested during this assessment.
+
 ## 2026-12-22 · SEVENSLASH fallboard and wire visibility
 
 Starting from `956b850`, the player's close front photograph located the gold lettering over the reflected key tops. The [lettering](../art/cfx/lettering.py) uses original capital outlines and measured spacing on the front plane. The letter dimensions are estimates. The SolidCraft command reference for custom planes and extrusion profiles guided the ten raised brass solids, including the counter in the A. The two keybed thickness checks retained 914 closed bodies. No font file or photographic texture is used.

@@ -1,6 +1,6 @@
 # What makes the sound in openPS 0.7
 
-This document records the 0.7 baseline. See [the 0.8 engine and subsequent measurements](model.md#what-changed-after-the-audit) for the implementation that followed.
+This document records the 0.7 baseline. See [the 0.8 engine and subsequent measurements](model.md#what-changed-in-version-08) for the implementation that followed.
 
 **Start with how each group of strings drives the bridge and soundboard.** That connection determines both the sound that reaches the microphones and how much energy stays in the strings. It is also where the model loses most of its information about *where* a note was played.
 
