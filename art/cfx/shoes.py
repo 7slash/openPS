@@ -77,6 +77,6 @@ def drill_heels(o):
     bm=bmesh.new()
     bm.from_mesh(result)
     assert all(e.is_manifold and e.is_contiguous for e in bm.edges)
-    # The closed surface has three large eyes and five new through-bores.
-    assert len(bm.verts)-len(bm.edges)+len(bm.faces)==2-2*8
+    # The closed surface has two large eyes and five new through-bores.
+    assert len(bm.verts)-len(bm.edges)+len(bm.faces)==2-2*7
     bm.free()

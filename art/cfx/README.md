@@ -37,10 +37,10 @@ For a quick check after a stage 8 build, these commands make small inspection vi
 
 ```sh
 SAVE_STUDIO=1 TAG=check-corner- sh art/cfx/render.sh 8 window,crest 970 8
-FOUNDRY=1 TAG=survey- sh art/cfx/render.sh 8 iron,plate,claw,window,below 940 7
+FOUNDRY=1 TAG=survey- sh art/cfx/render.sh 8 iron,plate,claw,window,crest,below 940 7
 ```
 
-The survey grid in drawing.py defines the outline and the section equations. interior.py samples those sections for SolidCraft. shoes.py uses the same sections for the rolled upper frame, splits the crown at the root of the bass foot, and cuts the five fixing holes. bell.py brings the braces down onto the bell. The lists of pin and hitch locations drive both the bores and the hardware. check_casting.py checks the evaluated surfaces in the saved scene.
+The survey grid in drawing.py defines the outline and the section equations. interior.py samples those sections for SolidCraft. shoes.py uses the same sections for the rolled upper frame, splits the crown at the root of the bass foot, and cuts the five fixing holes. bell.py brings the braces down onto the bell. The rear fork is open at the rim. The eight bass hitches seat in a pocket cut into the lower bell. Use `window` to inspect the layout from above and `crest` to check the root profiles from the side. The lists of pin and hitch locations drive both the bores and the hardware. check_casting.py checks the evaluated surfaces in the saved scene.
 
 ## Application portraits
 

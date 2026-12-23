@@ -53,6 +53,13 @@ bass_drills.extend(xy3(*sample(bank,i),2.55) for i in range(37))
 bell_plan=profile('Bell_casting',bell,'XY',812,holes=[ledge],
                   bores=[xy3(u,v,4.65) for u,v in studs]+bell_drills+bass_drills)
 cmd('solid.extrude',**add('Bell_casting','plate',1.4,'Harp'),sketch=bell_plan,distance=42)
+# Recess the eight singles below the curved brow. The cutter overlaps
+# the open part of the window so there is no separate lip along its front.
+pocket=path((87,94),(81,77,95,74,114,74,14),(137,74),
+            (148,74,150,80,148,90,9),(144,115),(94,119))
+recess=profile('Bass_ledge',pocket,'XY',843)
+cmd('solid.extrude',name='Bass_shelf_cut',sketch=recess,distance=18,
+    operation='cut',targets=['Bell_casting'])
 ports=port_layout()
 for i,(x,y,r) in enumerate(ports):
     cmd('solid.cylinder',name='Port_'+str(i+1),base=[x,y,810],radius=r,height=48,
@@ -97,13 +104,13 @@ for name,holes in [('Return',seats[:1]),('Bass',seats[1:3]),
 buttresses=[
     [(531.5,779),(536,779),(536,882),(531.5,882)],
     [(330,286),(334,290),(313,312),(282,351),(277,348),(306,311)],
-    [(153,51),(163,51),(157,82),(151,82)],
-    [(55,74),(72,66),(75,71),(60,79)],
+    [(155,51),(164,51),(160,80),(152,80)],
+    [(56,76),(62,71),(73,85),(65,89)],
     [(354.2,616),(358.5,616),(358.1,625),(354,625)],
     [(447.4,690),(451.4,690),(451.1,699),(447,699)]]
 for i,pts in enumerate(buttresses):
     slab('Abutment_%02d'%i,'plate',path(*pts),854,62,1.6,'Harp')
 include('pinblock')
-lay=dict(bass_drills=bass_drills,seats=seats,studs=studs,shelf=shelf,table_drills=table_drills,bell_drills=bell_drills,keys=keys,ports=ports,apron=apron,legs=legs,web=web,heels=heels,bell=bell,field=field,buttresses=buttresses,
+lay=dict(pocket=pocket,bass_drills=bass_drills,seats=seats,studs=studs,shelf=shelf,table_drills=table_drills,bell_drills=bell_drills,keys=keys,ports=ports,apron=apron,legs=legs,web=web,heels=heels,bell=bell,field=field,buttresses=buttresses,
          desk=desk,stops=pedal_stations,damper_heads=damper_heads,cup=cup)
 (OUT/'layout.json').write_text(json.dumps(lay))

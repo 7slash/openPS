@@ -90,10 +90,11 @@ def check_bores(body, targets, depth):
     remaining = [h for h in body["holes"] if h["diameter"] < 40]
     assert len(remaining) == len(targets), (len(remaining), len(targets))
     for x, y, radius in targets:
-        centre = [x, y, 812 + depth]
+        expected_depth = 31 if [x, y, radius] in layout["bass_drills"][:8] else depth
+        centre = [x, y, 812 + expected_depth]
         hole = min(remaining, key=lambda h: math.dist(h["center"], centre))
         assert math.dist(hole["center"], centre) < .01, (hole, centre)
-        assert hole["through"] and hole["depth"] == depth
+        assert hole["through"] and hole["depth"] == expected_depth
         assert abs(hole["diameter"] - radius * 2) < .01
         remaining.remove(hole)
 

@@ -6,9 +6,11 @@ Use this log to connect a listening observation to its sources, baseline revisio
 
 The starting point was `96019d2`. The player supplied a head-on photograph of the installed plate, two gray views of the isolated casting and a marked overhead preview. The isolated views show a forked base where the large bass strut reaches the pin field, a shorter intermediate stay, a diagonal support under the crossing, and an open bass side. The previously supplied overhead photo locates a recessed landing and a row of eight pins in the tail window. The earlier preview had an isolated dark strip and two extra red arcs. The revised felt runs follow the modeled afterlengths. No photograph is embedded in the model.
 
+The player's circled detail of the isolated frame clarified the joint at the tail. The raised crosspiece in `bf8de97` made the whole corner look like an added plate. The replacement opens the upper fork to the rim, curves both rib ends down independently and lowers the web between them. An 11 mm pocket in the bell receives the first eight hitch pins. The [surface probes](../art/cfx/check_casting.py) check the exposed brow, the opening and both roots. The modeled roots extend 2.4 mm into the bell to keep a gap from appearing at the seam. The surfaces remain separate meshes.
+
 The [survey](../art/cfx/drawing.py) estimates the flared sections from these views. The shape between visible edges, the bore sizes, the precise height of the ledges and the finish are visual estimates. The gray preview is a lighting aid. There is no assumption about the factory coating. Development used the installed SolidCraft modeling and command-script references and Blender 5.3.1 API documentation for tessellation, section cuts and evaluated meshes.
 
-[Rebuild checks](../art/cfx/CHECKS.md) cover the solid model and the evaluated surface separately. Apple Model I/O and Blender each loaded 18 meshes for the isolated casting, 454 for the uncovered instrument and 539 for the full model. These changes affect the visual representation only.
+[Rebuild checks](../art/cfx/CHECKS.md) cover the solid model and the evaluated surface separately. Apple Model I/O and Blender each loaded 17 meshes for the isolated casting, 453 for the uncovered instrument and 538 for the full model. The regenerated camera masks expose some portion of 88 courses from the front and 75 from the side in both raised lid positions. Neither closed view has exposed wires. These changes affect the visual representation only.
 
 ## 2026-12-22 · Fallboard reflections and live camera angles
 

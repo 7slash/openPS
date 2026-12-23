@@ -22,7 +22,7 @@ def inset(path,d):
 def poly_area(p):
     return sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(p,p[1:]+[p[0]]))/2
 def rolled_outline(name,outline,section,mat,groupname):
-    """Give a continuous casting a moulded section, including all three eyes."""
+    """Give a continuous casting a moulded section, including both eyes."""
     loops=[]
     for i,p in enumerate(outline):
         loop=p if (poly_area(p)>0)==(i==0) else p[::-1]
@@ -47,6 +47,8 @@ def rolled_outline(name,outline,section,mat,groupname):
         # Leave a crown between them even alongside the small bass eye.
         for i,w in enumerate(loop):
             u,v=survey(w.x,w.y)
+            if v<100:
+                limits[i]=min(limits[i],.62+.38*ease((v-78)/22))
             if 330<u<385 and 600<v<665:
                 limits[i]=min(limits[i],.35+.65*ease((v-627)/38))
             if u>420 and v<742:
@@ -69,7 +71,15 @@ def rolled_outline(name,outline,section,mat,groupname):
     for level,(t,z) in enumerate(section):
         rings=[]
         for loop,inside in zip(loops,basis_xy):
-            points=[a+d*t+V((0,0,z)) for a,d in zip(loop,inside)]
+            points=[]
+            for a,d in zip(loop,inside):
+                u,v=survey(a.x,a.y)
+                offset=t
+                if v<125 and level<3:
+                    # Concave draft at the root where the rib grows out of the bell.
+                    weight=ease(((116 if u<114 else 91)-v)/27)
+                    offset+=(-12,-7.6,-3.6)[level]*weight
+                points.append(a+d*offset+V((0,0,z)))
             rings.append(points)
             j=len(verts);verts.extend(points)
             if level:

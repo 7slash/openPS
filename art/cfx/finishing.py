@@ -100,8 +100,8 @@ assert len(holes)==len(scale['wires'])==243
 singles=[];wound=[]
 for (x,y,r),(_,a,b,_,k) in zip(holes,scale['wires']):
     bass=k<22
-    floor_z=848 if 22<=k<45 else 854
-    top=872 if bass else 869
+    floor_z=843 if k<8 else 848 if 22<=k<45 else 854
+    top=855 if k<8 else 872 if bass else 869
     end=V((x,y,top))
     start=V(b)
     direction=(end-start).normalized()
@@ -122,18 +122,6 @@ for bank in (singles,wound):
         rail(pts,width,6.2,'felt','Hitch lining')
         if t>.5:
             rail([p-V((0,0,9.5)) for p in pts],width+5,14.1,'plate','Duplex bearings')
-# Rolled lip on the high ledge. The top of the roll follows the change
-# in level at the rear of the window, including the two rounded shoulders.
-eye=layout['web'][1]
-if poly_area(eye)>0:eye=eye[::-1]
-border=[]
-for i,p in enumerate(eye):
-    a=(V(p)-V(eye[i-1])).normalized()
-    b=(V(eye[(i+1)%len(eye)])-V(p)).normalized()
-    v=V(p)+V((-(a.y+b.y),a.x+b.x))*3.8
-    up,_,h=bell_sections(*survey(*v))
-    border.append((*v,952.71-up*h))
-bead('Bass window arris',border,1.35,'plate','Cast seats',True,12)
 # Small wear plate under the prop.
 for y in [744,796]:
     for x in [660,699]:
