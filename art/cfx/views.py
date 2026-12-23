@@ -44,6 +44,7 @@ cams.update({
 bpy.context.view_layer.update()
 collections["Reflection cards"].hide_viewport=True
 orig={o:o.matrix_world.copy() for o in S.objects}
+desk_parts=[o for o in collections['Music_desk'].objects if o.name!='Desk_shelf' and not o.hide_render]
 pivot=V((-.8,0,1.006))
 def around(p,m):
     return Matrix.Translation(p)@m@Matrix.Translation(-V(p))
@@ -54,9 +55,10 @@ def pose(n):
     a=0 if closed else 15 if lid=='half' else 32
     hinge=around(pivot,Matrix.Rotation(radians(32-a),4,'Y'))
     fold=around((0,.610,1.0315),Matrix.Rotation(pi,4,'X'))
+    hide_desk=not closed and (n=='auditorium' or n in appviews)
     for g in ['Lid','Lid trim','Music_desk','Stay']:
         c=collections[g]
-        c.hide_render=bare or ((n=='auditorium' or n in appviews) and g=='Music_desk') or (closed and g in ('Music_desk','Stay'))
+        c.hide_render=bare or (hide_desk and g=='Music_desk') or (closed and g=='Stay')
         c.hide_viewport=c.hide_render
         for o in c.objects:
             o.matrix_world=orig[o]
@@ -68,9 +70,16 @@ def pose(n):
                 after=lidpt(1272,820,-6,15)*.001-bottom
                 rot=before.rotation_difference(after).to_matrix().to_4x4()
                 o.matrix_world=around(bottom,rot@Matrix.Scale(after.length/before.length,4))@orig[o]
+    # The stowed shelf seats behind the action rail. Removing it with the
+    # upright desk leaves a sightline to the tuning pins under the shut lid.
+    for o in desk_parts:o.hide_viewport=o.hide_render=closed
+    if closed:objects['Desk_shelf'].location.z-=.004
     # Cut the direct ceiling glint in plan views. Keep the side strips on
     # the return edge so the gilding reads as metal in the orthographic view.
     objects['Cast highlight'].visible_glossy=not bare
+    if 'Horizon sheen' in objects:
+        for name in ('Soft end','Mullion'):objects[name].visible_glossy=n!='front-shut'
+        for name in ('Spine return','Shoulder return','Horizon sheen'):objects[name].visible_glossy=n=='front-shut'
     S.view_settings.exposure=-.49 if os.getenv('FOUNDRY')=='gold' else -1.03 if os.getenv('FOUNDRY') else -.88 if bare else -.17
     S.camera=cams[n]
     if n=='plate':
@@ -106,25 +115,35 @@ def marks(n):
         a,b,radius=piece
         delta=b-a
         length=((project(b)-project(a))*size).length
-        steps=max(2,math.ceil(1.5*length))
+        steps=max(2,math.ceil(3*length))
+        def visible(t):
+            ray=(a+delta*t-eye).normalized()
+            hit,_,_,idx,owner,_=S.ray_cast(graph,eye,ray,distance=S.camera.data.clip_end)
+            return hit and owner in wire_owner and wire_owner[owner].get(idx)==name
+        def boundary(inside,outside):
+            # Stop just inside an occlusion. The line should break exactly
+            # where a damper, crossing wire or brace covers this string.
+            for _ in range(4):
+                mid=(inside+outside)*.5
+                if visible(mid):inside=mid
+                else:outside=mid
+            return inside
         first=None
         for j in range(steps+1):
-            p=a+delta*(j/steps)
-            ray=(p-eye).normalized()
-            hit,_,_,idx,owner,_=S.ray_cast(graph,eye,ray,distance=S.camera.data.clip_end)
-            visible=hit and owner in wire_owner and wire_owner[owner].get(idx)==name
-            if visible:
-                if first is None:first=j
-            if first is not None and (not visible or j==steps):
-                # Place the ends between the last clear and first blocked samples.
-                t0=max(0,(first-.5)/steps)
-                t1=min(1,(j+.5 if visible else j-.5)/steps)
-                if (t1-t0)*length>=.8:
-                    mid=a+delta*((t0+t1)*.5)
-                    normal=delta.cross(eye-mid).normalized()*radius
-                    diameter=((project(mid+normal)-project(mid-normal))*size).length/size.x
-                    yield project(a+delta*t0),project(a+delta*t1),diameter
+            clear=visible(j/steps)
+            if clear and first is None:first=j
+            if first is not None and (not clear or j==steps):
+                t0=boundary(first/steps,(first-1)/steps) if first else 0.
+                t1=1. if clear else boundary((j-1)/steps,j/steps)
                 first=None
+                p=project(a+delta*t0)
+                q=project(a+delta*t1)
+                if ((q-p)*size).length<.54:continue
+                mid=a+delta*((t0+t1)*.5)
+                normal=delta.cross(eye-mid).normalized()*radius
+                diameter=((project(mid+normal)-project(mid-normal))*size).length/size.x
+                yield p,q,diameter
+
 
     fallboard=177
     def key_surface(i,m,x,reflected=False):

@@ -44,7 +44,7 @@ The survey grid in drawing.py defines the outline and the section equations. int
 
 ## Application portraits
 
-After building stage 8, run `sh art/cfx/app.sh` to refresh the checked-in assets for openPS. The instrument views hide the desk to expose the wire courses. The straight-on portrait has extra height. The toolbars frame the keyboard at the default window size and more of the instrument is visible in taller windows. The fallboard has a glossy black finish separate from the satin music desk.
+After building stage 8, run `sh art/cfx/app.sh` to refresh the checked-in assets for openPS. The instrument views hide the desk to expose the wire courses. With the lid shut the shelf rests behind the rail to cover the gap above the keys. The straight-on portrait has extra height. The toolbars frame the keyboard at the default window size and more of the instrument is visible in taller windows. The fallboard has a glossy black finish separate from the satin music desk.
 
 Each portrait renders in its own Blender process. The Front set uses narrow reflection cards at the cheeks, slip and lower rails. They leave the existing lacquer finish intact. Both angles render 4160 pixels wide with up to 512 samples per pixel, an adaptive threshold of 0.004 and at least 64 samples before adaptation. High-quality denoising uses albedo and normal guides with accurate prefiltering. The full set can take hours. The current tile and sample counts are in `target/cfx2/blender-live-.log`.
 

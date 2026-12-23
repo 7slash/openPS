@@ -63,3 +63,10 @@ if any(n.startswith('front-') for n in names):
     silk('Lower lip',0,-.104,.22,2.24,.26,2.4,ribbon)
     objects['Lower lip'].rotation_euler.x=pi/2
     silk('Rail return',0,-.67,.89,1.79,.146,3.4,ribbon)
+    # Aim the closed-lid reflections along the two outside edges.
+    if 'front-shut' in names:
+        silk('Spine return',-1.89,4.9,3.6,.295,5.9,.79,[(0,.05),(.30,.17),(.48,.69),(.78,.10),(1,.05)])
+        objects['Spine return'].rotation_euler.y=radians(-21)
+        silk('Shoulder return',1.68,4.95,3.6,.215,5.75,.89,[(0,.043),(.12,.07),(.67,.39),(.78,.87),(1,.043)])
+        objects['Shoulder return'].rotation_euler.y=radians(22.7)
+        silk('Horizon sheen',-.64,4.66,1.19,3.08,.84,5.2,ribbon)
