@@ -1,6 +1,8 @@
 # openPS
 
-A playable, sample-free concert grand in Rust. The first voicing takes the 2022 Yamaha CFX as its reference. Geometry, masses, losses and the acoustic response are estimates. See [the physical model](docs/model.md) for assumptions, equations and calibration work.
+![openPS playing a chord in Front mode with the lid open and the active keys and strings illuminated](docs/openps-front.png)
+
+A playable, physically simulated (no samples) concert grand in Rust. The first voicing takes the 2022 Yamaha CFX as its reference. Geometry, masses, losses and the acoustic response are estimates. See [the physical model](docs/model.md) for assumptions, equations and calibration work.
 See the [research log](docs/research.md) for sources, experiments and listening checks, the [progress notes](docs/progress.md) for earlier revisions and the [0.7 simulation audit](docs/audit.md) for the original assessment.
 
 ## Physical Modeling
