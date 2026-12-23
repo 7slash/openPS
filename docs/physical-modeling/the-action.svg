@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 250">
+  <title>White key fronts, raised sharps and the strip of red felt behind them</title>
+  <style>svg { stroke:#252321; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; fill:none }
+  .ivory { fill:#f5efdf } .dark { fill:#252321 } .tan { fill:#d4c8ae }
+  .felt { fill:#be3926 } .red { stroke:#be3926 } .cut { stroke:#f5efdf }
+  .fine { stroke-width:.9 } .heavy { stroke-width:3 } .etch { fill:url(#etch) }
+  .wood { fill:url(#wood) } .cross { fill:url(#cross) }</style>
+  <defs>
+    <pattern id="etch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="4" height="4" class="ivory" stroke="none" />
+      <path d="M1 0V4" stroke-width="1.1" />
+    </pattern>
+    <pattern id="cross" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="5" height="5" class="tan" stroke="none" />
+      <path d="M1 0V5M0 1H5" stroke-width="1.15" />
+    </pattern>
+    <pattern id="wood" width="167" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+      <rect width="167" height="23" class="ivory" stroke="none" />
+      <path d="M0 2Q41 2 65 5T167 2M4 7L54 8M76 9L157 6M38 13Q66 11 96 14T165 12M0 18Q90 14 118 20L167 18M8 21H43" stroke-width=".65" opacity=".62" />
+    </pattern>
+    <g id="white">
+      <path class="ivory" d="M0 0H47V151Q47 154 44 154H3Q0 154 0 151Z" />
+      <path class="etch" d="M0 154H47V178H0Z" />
+      <path class="ivory" d="M0 151H47V158H0Z" />
+      <path class="fine" d="M4 148H42M4 162V174" />
+    </g>
+    <g id="black">
+      <path class="cross" d="M-12 0L-4 -15H20L12 0V100H-12Z" />
+      <path class="dark" d="M-4 -15H20V85H-4Z" />
+      <path class="dark" d="M-4 85H20L12 100H-12Z" />
+      <path class="cut fine" d="M-1 81V-11H17M-2 85H18M-7 96H9M17 79V48" />
+    </g>
+    <g id="octave">
+      <use href="#white" />
+      <use href="#white" x="47" />
+      <use href="#white" x="94" />
+      <use href="#white" x="141" />
+      <use href="#white" x="188" />
+      <use href="#white" x="235" />
+      <use href="#white" x="282" />
+      <use href="#black" x="43" />
+      <use href="#black" x="98" />
+      <use href="#black" x="182" />
+      <use href="#black" x="235" />
+      <use href="#black" x="288" />
+    </g>
+  </defs>
+  <rect x="0" y="0" width="500" height="250" fill="#f5efdf" stroke="none" />
+  <g transform="matrix(1 -.235 .48 .87 -100 104)">
+    <path class="wood" d="M-100 -33H700V196H-100Z" />
+    <path class="dark" d="M-100 -115H700V-14H-100Z" />
+    <path class="cut fine" d="M-100 -20H700M-100 -25H700M-100 -70H700" />
+    <path class="felt" d="M-100 -14H700V-1H-100Z" />
+    <use href="#octave" x="-329" />
+    <use href="#octave" />
+    <use href="#octave" x="329" />
+    <path class="dark" d="M-100 181H700V233H-100Z" />
+    <path class="cut" d="M-100 187H700M-100 213H700" />
+  </g>
+</svg>

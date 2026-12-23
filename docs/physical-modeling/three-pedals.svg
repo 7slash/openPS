@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 250">
+  <title>Three polished pedals emerging from the felt-lined pedal box</title>
+  <style>svg { stroke:#252321; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; fill:none }
+  .ivory { fill:#f5efdf } .dark { fill:#252321 } .tan { fill:#d4c8ae }
+  .felt { fill:#be3926 } .red { stroke:#be3926 } .cut { stroke:#f5efdf }
+  .fine { stroke-width:.9 } .heavy { stroke-width:3 } .etch { fill:url(#etch) }
+  .wood { fill:url(#wood) } .cross { fill:url(#cross) }</style>
+  <defs>
+    <pattern id="etch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="4" height="4" class="ivory" stroke="none" />
+      <path d="M1 0V4" stroke-width="1.1" />
+    </pattern>
+    <pattern id="cross" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="5" height="5" class="tan" stroke="none" />
+      <path d="M1 0V5M0 1H5" stroke-width="1.15" />
+    </pattern>
+    <pattern id="wood" width="167" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+      <rect width="167" height="23" class="ivory" stroke="none" />
+      <path d="M0 2Q41 2 65 5T167 2M4 7L54 8M76 9L157 6M38 13Q66 11 96 14T165 12M0 18Q90 14 118 20L167 18M8 21H43" stroke-width=".65" opacity=".62" />
+    </pattern>
+  </defs>
+  <rect x="0" y="0" width="500" height="250" fill="#f5efdf" stroke="none" />
+  <defs>
+    <g id="pedal">
+      <path class="dark" d="M-26 -27Q0 -32 26 -27V19H-26Z" />
+      <path class="felt" d="M-20 -21H20V16H-20Z" />
+      <path class="etch" d="M-13 2L-37 69Q-54 97 -84 108Q-100 131 -67 137C-39 141 -24 128 -18 109L10 16V3Z" />
+      <path class="ivory" d="M-13 0L-35 60C-45 81 -67 79 -82 103C-99 129 -45 136 -27 110C-18 97 -26 86 -13 69L12 0Z" />
+      <path class="fine" d="M-9 2L-31 61Q-34 71 -49 78M-4 2L-21 52M3 5L-16 61M-77 102Q-72 94 -60 89M-79 113Q-59 128 -36 111" />
+      <path class="dark" d="M7 1L-16 66Q-29 85 -26 96Q-28 112 -43 116Q-31 104 -34 90Q-35 81 -23 64L1 1Z" />
+      <path class="dark" d="M-74 101Q-58 83 -41 84Q-50 90 -55 99Z" />
+      <path d="M-85 121Q-60 145 -28 118" class="heavy" />
+    </g>
+  </defs>
+  <g transform="translate(169 90) skewY(-8)">
+    <path class="dark" d="M-92 -183H-26V-59H-92ZM211 -183H276V-59H211Z" />
+    <path class="cut fine" d="M-84 -183V-65M-78 -183V-65M217 -183V-65M270 -183V-65" />
+    <path class="etch" d="M35 -162H44V-48H35ZM88 -162H97V-48H88ZM141 -162H150V-48H141Z" />
+    <path class="cross" d="M-100 -60L-42 -105H348L290 -60Z" />
+    <path class="dark" d="M290 -60L348 -105V-8L290 40Z" />
+    <path class="dark" d="M-100 -60H290V40H-100Z" />
+    <path class="cut" d="M-99 -56H287L344 -101M-99 -50H287V32H-99M-99 -46H56M-96 -11V25H-60M282 -43V27" />
+    <circle cx="-65" cy="-13" r="5" class="ivory" />
+    <circle cx="255" cy="-13" r="5" class="ivory" />
+    <use href="#pedal" x="189" />
+    <use href="#pedal" x="94" />
+    <use href="#pedal" />
+  </g>
+</svg>

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 250">
+  <title>Cutaway of felt hammer heads on wooden shanks beneath the strings</title>
+  <style>svg { stroke:#252321; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; fill:none }
+  .ivory { fill:#f5efdf } .dark { fill:#252321 } .tan { fill:#d4c8ae }
+  .felt { fill:#be3926 } .red { stroke:#be3926 } .cut { stroke:#f5efdf }
+  .fine { stroke-width:.9 } .heavy { stroke-width:3 } .etch { fill:url(#etch) }
+  .wood { fill:url(#wood) } .cross { fill:url(#cross) }</style>
+  <defs>
+    <pattern id="etch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="4" height="4" class="ivory" stroke="none" />
+      <path d="M1 0V4" stroke-width="1.1" />
+    </pattern>
+    <pattern id="cross" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="5" height="5" class="tan" stroke="none" />
+      <path d="M1 0V5M0 1H5" stroke-width="1.15" />
+    </pattern>
+    <pattern id="wood" width="167" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+      <rect width="167" height="23" class="ivory" stroke="none" />
+      <path d="M0 2Q41 2 65 5T167 2M4 7L54 8M76 9L157 6M38 13Q66 11 96 14T165 12M0 18Q90 14 118 20L167 18M8 21H43" stroke-width=".65" opacity=".62" />
+    </pattern>
+    <g id="hammer">
+      <path class="wood" d="M-570 4H-3V16H-570Z" />
+      <path class="etch" d="M-570 16H-4L3 21H-570Z" />
+      <path class="etch" d="M-34 -5Q-66 -72 -34 -94Q-7 -110 22 -94C52 -77 35 -33 19 -3L10 24H-18Z" />
+      <path class="ivory" d="M-21 -9C-32 -36 -53 -80 -21 -96Q9 -110 31 -91C55 -70 30 -29 19 -3L10 24H-12Z" />
+      <path class="fine" d="M-24 -24Q-57 -111 17 -97M-18 -19Q-42 -80 -14 -90M31 -44Q47 -84 19 -93M-29 -45L-32 -57" />
+      <path class="felt" d="M-15 -10C-21 -36 -40 -73 -13 -83C15 -95 39 -74 27 -44L14 -10Z" />
+      <path class="wood" d="M-10 25L-9 -7C-11 -33 -29 -65 -7 -73C13 -79 26 -65 18 -44L10 -8V25Z" />
+      <circle cy="10" r="6" class="ivory" />
+      <path d="M-4 12L4 8M-3 14L4 10" class="fine" />
+    </g>
+  </defs>
+  <rect x="0" y="0" width="500" height="250" fill="#f5efdf" stroke="none" />
+  <path d="M-5 79L510 -9M-5 86L510 -2M-5 93L510 5" class="heavy" />
+  <g transform="translate(351 120) rotate(-10)">
+    <use href="#hammer" x="110" y="25" />
+    <use href="#hammer" x="55" y="13" />
+    <use href="#hammer" />
+    <use href="#hammer" x="-55" y="37" />
+    <use href="#hammer" x="-110" y="74" />
+    <use href="#hammer" x="-165" y="111" />
+  </g>
+</svg>

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 250">
+  <title>A close view of the copper winding around a steel bass string</title>
+  <style>svg { stroke:#252321; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; fill:none }
+  .ivory { fill:#f5efdf } .dark { fill:#252321 } .tan { fill:#d4c8ae }
+  .felt { fill:#be3926 } .red { stroke:#be3926 } .cut { stroke:#f5efdf }
+  .fine { stroke-width:.9 } .heavy { stroke-width:3 } .etch { fill:url(#etch) }
+  .wood { fill:url(#wood) } .cross { fill:url(#cross) }</style>
+  <defs>
+    <pattern id="etch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="4" height="4" class="ivory" stroke="none" />
+      <path d="M1 0V4" stroke-width="1.1" />
+    </pattern>
+    <pattern id="cross" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="5" height="5" class="tan" stroke="none" />
+      <path d="M1 0V5M0 1H5" stroke-width="1.15" />
+    </pattern>
+    <pattern id="wood" width="167" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+      <rect width="167" height="23" class="ivory" stroke="none" />
+      <path d="M0 2Q41 2 65 5T167 2M4 7L54 8M76 9L157 6M38 13Q66 11 96 14T165 12M0 18Q90 14 118 20L167 18M8 21H43" stroke-width=".65" opacity=".62" />
+    </pattern>
+    <g id="trio">
+      <path d="M-120 0H670M-120 8H670M-120 16H670" />
+    </g>
+  </defs>
+  <rect x="0" y="0" width="500" height="250" fill="#f5efdf" stroke="none" />
+  <defs>
+    <pattern id="coil" width="8" height="48" patternUnits="userSpaceOnUse">
+      <rect width="8" height="48" class="felt" stroke="none" />
+      <path d="M0 0Q10 22 0 48M-8 0Q2 22 -8 48" class="heavy" />
+      <path d="M5 5L7 13M7 16V20" class="cut" />
+      <path d="M4 33L0 48M7 34L4 48M8 39L6 48" class="fine" />
+    </pattern>
+    <g id="wound">
+      <path class="etch" d="M-200 14H800V34H-200Z" />
+      <path class="ivory" d="M-200 17H800V24H-200Z" />
+      <path d="M-200 31H800M-200 33H800" />
+      <path fill="url(#coil)" d="M-200 0H344Q358 19 344 48H-200Z" />
+      <path d="M-200 3H344M-200 46H344" class="heavy" />
+      <path d="M351 14L372 14Q380 23 372 34H351Q355 23 351 14Z" class="felt" />
+      <path d="M356 14Q361 23 356 34M361 14Q366 23 361 34M366 14Q371 23 366 34" />
+    </g>
+  </defs>
+  <g transform="translate(-40 203) rotate(-23)">
+    <use href="#trio" y="-168" />
+    <use href="#trio" y="-136" />
+    <use href="#wound" x="-130" y="-47" transform="translate(0 -72) scale(1 .67)" />
+    <use href="#wound" x="-70" y="-40" transform="translate(0 -17) scale(1 .82)" />
+    <use href="#wound" />
+    <use href="#wound" x="40" y="57" transform="scale(1 1.12)" />
+    <use href="#wound" x="70" y="118" transform="scale(1 1.18)" />
+  </g>
+</svg>

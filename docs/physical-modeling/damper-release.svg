@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 250">
+  <title>A raised damper leaves a gap above the strings beside its seated neighbors</title>
+  <style>svg { stroke:#252321; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; fill:none }
+  .ivory { fill:#f5efdf } .dark { fill:#252321 } .tan { fill:#d4c8ae }
+  .felt { fill:#be3926 } .red { stroke:#be3926 } .cut { stroke:#f5efdf }
+  .fine { stroke-width:.9 } .heavy { stroke-width:3 } .etch { fill:url(#etch) }
+  .wood { fill:url(#wood) } .cross { fill:url(#cross) }</style>
+  <defs>
+    <pattern id="etch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="4" height="4" class="ivory" stroke="none" />
+      <path d="M1 0V4" stroke-width="1.1" />
+    </pattern>
+    <pattern id="cross" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="5" height="5" class="tan" stroke="none" />
+      <path d="M1 0V5M0 1H5" stroke-width="1.15" />
+    </pattern>
+    <pattern id="wood" width="167" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+      <rect width="167" height="23" class="ivory" stroke="none" />
+      <path d="M0 2Q41 2 65 5T167 2M4 7L54 8M76 9L157 6M38 13Q66 11 96 14T165 12M0 18Q90 14 118 20L167 18M8 21H43" stroke-width=".65" opacity=".62" />
+    </pattern>
+    <g id="damper">
+      <path class="felt" d="M-27 0H28V30L18 20L8 30L-2 20L-12 30L-27 20Z" />
+      <path class="etch" d="M-27 0L-80 -65V-47L-27 20Z" />
+      <path class="dark" d="M-34 2L-88 -64V-85H-25L31 -18V2Z" />
+      <path class="cross" d="M-88 -85H-25L31 -18H-34Z" />
+      <path class="cut fine" d="M-84 -83H-26L26 -20H-32Z M-32 -14H28M-30 -3H17M-38 -16L-84 -72" />
+      <ellipse cx="-30" cy="-54" rx="7" ry="4" class="ivory" />
+      <path d="M-34 -55l9 2" />
+    </g>
+  </defs>
+  <rect x="0" y="0" width="500" height="250" fill="#f5efdf" stroke="none" />
+  <defs>
+    <g id="course">
+      <path d="M-221 -220L193 278M-201 -220L213 278M-181 -220L233 278" class="heavy" />
+    </g>
+  </defs>
+  <g transform="translate(-20 193) rotate(-12)">
+    <use href="#course" x="-168" />
+    <use href="#course" x="-84" />
+    <use href="#course" />
+    <use href="#course" x="84" />
+    <use href="#course" x="168" />
+    <use href="#course" x="252" />
+    <use href="#course" x="336" />
+    <use href="#course" x="420" />
+    <use href="#course" x="504" />
+    <use href="#course" x="588" />
+    <use href="#course" x="672" />
+    <use href="#damper" x="588" />
+    <use href="#damper" x="504" />
+    <use href="#damper" x="420" />
+    <use href="#damper" x="336" />
+    <use href="#damper" x="252" y="-42" />
+    <use href="#damper" x="168" />
+    <use href="#damper" x="84" />
+    <use href="#damper" />
+  </g>
+</svg>

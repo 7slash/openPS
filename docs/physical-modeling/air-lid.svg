@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="170 18 490 245">
+  <title>A view across the strings and curved rim of the grand, with the lid propped open and sound radiating to the right</title>
+  <style>svg { stroke:#252321; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; fill:none }
+  .ivory { fill:#f5efdf } .dark { fill:#252321 } .tan { fill:#d4c8ae }
+  .felt { fill:#be3926 } .red { stroke:#be3926 } .cut { stroke:#f5efdf }
+  .fine { stroke-width:.9 } .heavy { stroke-width:3 } .etch { fill:url(#etch) }
+  .wood { fill:url(#wood) } .cross { fill:url(#cross) }</style>
+  <defs>
+    <pattern id="etch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="4" height="4" class="ivory" stroke="none" />
+      <path d="M1 0V4" stroke-width="1.1" />
+    </pattern>
+    <pattern id="cross" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <rect width="5" height="5" class="tan" stroke="none" />
+      <path d="M1 0V5M0 1H5" stroke-width="1.15" />
+    </pattern>
+    <pattern id="wood" width="167" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(-12)">
+      <rect width="167" height="23" class="ivory" stroke="none" />
+      <path d="M0 2Q41 2 65 5T167 2M4 7L54 8M76 9L157 6M38 13Q66 11 96 14T165 12M0 18Q90 14 118 20L167 18M8 21H43" stroke-width=".65" opacity=".62" />
+    </pattern>
+  </defs>
+  <rect x="170" y="18" width="490" height="245" fill="#f5efdf" stroke="none" />
+  <defs>
+    <path id="rim" d="M187 195L491 110Q518 102 548 107C601 114 649 126 614 142C583 158 528 174 506 190C472 215 547 228 510 241L401 281Z" />
+    <clipPath id="inside">
+      <use href="#rim" />
+    </clipPath>
+    <g id="hinge">
+      <path class="etch" d="M-3 1L-10 -11L0 -14L6 -2L8 10L-2 13Z" />
+      <path class="ivory" d="M-6 0L5 -3L7 1L-5 5Z" />
+      <path class="fine" d="M-4 -8L-1 -9M1 8L5 7" />
+    </g>
+    <g id="choir" class="fine">
+      <path d="M0 0L321 -72M0 3L321 -69M0 6L321 -66" />
+    </g>
+  </defs>
+  <path class="dark" d="M245 169L443 46L498 33L500 38Q453 70 509 60L599 39Q619 37 606 49C579 70 533 93 486 110L249 178Z" />
+  <path class="etch" d="M245 166L442 44L499 31L500 36L444 50L245 173Z" />
+  <path class="cut" d="M252 169L444 51L486 40M478 63Q484 69 515 62L598 43Q609 40 609 44M267 169L480 109" />
+  <path class="cut fine" d="M294 146L430 66M330 135L481 94Q504 87 520 67M353 132L475 100Q506 93 528 65M535 63Q525 78 511 87M404 94L468 77M407 96L475 78" />
+  <path class="cross" d="M290 157L406 87L480 68L430 94Z" />
+  <path class="dark" d="M411 273L510 241C547 228 472 215 506 190C528 174 583 158 614 142Q628 136 627 130L625 195C624 209 542 232 516 253L515 322L414 344Z" />
+  <use href="#rim" class="wood" />
+  <g clip-path="url(#inside)">
+    <path class="cross" d="M177 200L491 110Q520 99 558 107L635 116V153Q568 128 513 131L180 221Z" />
+    <path class="fine" d="M192 204L499 119Q531 107 619 132M190 209L500 124Q536 112 618 137" />
+    <path class="felt" d="M414 250Q431 183 522 157Q564 144 536 133Q576 141 538 159C467 181 441 200 429 253Z" />
+    <g transform="translate(221 205) skewX(-12)">
+      <use href="#choir" />
+      <use href="#choir" y="10" />
+      <use href="#choir" y="20" />
+      <use href="#choir" y="30" />
+      <use href="#choir" y="40" />
+      <use href="#choir" y="50" />
+      <use href="#choir" y="60" />
+      <use href="#choir" y="70" />
+    </g>
+    <path class="fine" d="M267 227L485 136M273 228L492 135M280 230L499 134M287 231L506 133M294 232L513 132M301 233L520 131M308 234L527 130" />
+    <path class="etch" d="M267 221L486 138L499 136L457 158L527 147L538 151L439 169L292 226Z" />
+    <path class="ivory" d="M267 216L492 135L507 134L456 154L532 143L538 147L437 163L289 223Z" />
+    <path class="wood" d="M360 246L489 177L505 177L382 250ZM402 256L457 226L472 227L424 259Z" />
+    <path class="dark" d="M201 199L445 266V279L201 209Z" />
+    <path class="ivory" d="M201 199L213 196L454 261L445 266Z" />
+    <path class="felt" d="M199 208L380 258L377 264L196 214Z" />
+  </g>
+  <path d="M185 195L490 109Q514 102 546 106C612 116 640 128 614 142C581 158 530 172 506 190C472 215 547 228 510 241L402 282" stroke-width="6" />
+  <path class="cut fine" d="M195 193L489 109M528 105Q636 117 623 135M617 144L615 197M610 148L608 201M532 182L531 238M527 185L526 240M516 194L515 223M520 198L519 234" />
+  <path class="cut fine" d="M558 178L557 222M562 175L561 221M567 174L566 218M574 171L573 215M590 165L589 208" />
+  <path class="ivory" d="M579 170L584 168L583 211L578 213Z" />
+  <path class="dark" d="M156 246Q186 238 184 216L296 257L362 287H156Z" />
+  <path class="ivory" d="M183 240L200 234L295 267L275 276L183 247Z" />
+  <path class="fine" d="M184 241L275 274M194 243L210 237M204 246L220 240M214 250L230 244M224 254L240 248M234 257L250 251M244 261L260 255" />
+  <path class="dark" d="M204 235L210 237L199 242L193 240ZM214 239L220 241L209 246L203 244ZM234 246L240 248L229 253L223 251ZM244 250L250 252L239 257L233 255ZM254 254L260 256L249 261L243 259Z" />
+  <path class="dark" d="M184 195L416 269V310L184 230Z" />
+  <path class="cut" d="M187 200L388 264M187 205L378 265M194 208V229" />
+  <use href="#hinge" x="265" y="173" />
+  <use href="#hinge" x="366" y="145" />
+  <use href="#hinge" x="485" y="111" />
+  <path class="ivory" d="M420 75L434 69L439 76L424 82Z" />
+  <path class="dark" d="M428 77L433 75L470 181L474 181L493 245L483 250L462 185L465 183Z" />
+  <path class="cut fine" d="M431 79L468 184L487 244" />
+  <g class="red" stroke-width="2.4">
+    <path d="M555 85Q566 91 566 101M571 77Q587 87 586 104M588 68Q609 82 607 106M605 58Q632 75 629 110" />
+  </g>
+</svg>
