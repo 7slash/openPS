@@ -1,7 +1,8 @@
 //! Minimal immediate-mode drawing for a flipped NSView. Only this layer and
 //! window.rs talk to the native graphics APIs. Coordinates are logical points.
+use std::cell::RefCell;
 use std::ffi::c_void;
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 type Ref = *const c_void;
 type Ctx = *mut c_void;
 pub type Point = (f64, f64);
@@ -14,6 +15,21 @@ struct Transform(f64, f64, f64, f64, f64, f64);
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    fn CGContextConvertRectToDeviceSpace(c: Ctx, rect: Rect) -> Rect;
+    fn CGContextConvertRectToUserSpace(c: Ctx, rect: Rect) -> Rect;
+    fn CGImageGetWidth(image: Ref) -> usize;
+    fn CGImageGetColorSpace(image: Ref) -> Ref;
+    fn CGBitmapContextCreate(
+        data: Ctx,
+        width: usize,
+        height: usize,
+        bits: usize,
+        stride: usize,
+        color_space: Ref,
+        info: u32,
+    ) -> Ctx;
+    fn CGBitmapContextCreateImage(c: Ctx) -> Ref;
+    fn CGContextRelease(c: Ctx);
     fn CGContextDrawImage(c: Ctx, rect: Rect, image: Ref);
     fn CGContextSetInterpolationQuality(c: Ctx, quality: i32);
     fn CGContextSaveGState(c: Ctx);
@@ -44,7 +60,8 @@ unsafe extern "C" {
 }
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    fn CFDataCreate(alloc: Ref, bytes: *const u8, len: isize) -> Ref;
+    static kCFAllocatorNull: Ref;
+    fn CFDataCreateWithBytesNoCopy(alloc: Ref, bytes: *const u8, len: isize, free: Ref) -> Ref;
     fn CFRelease(x: Ref);
     fn CFStringCreateWithBytes(
         alloc: Ref,
@@ -81,14 +98,35 @@ unsafe extern "C" {
     fn CGImageSourceCreateImageAtIndex(source: Ref, index: usize, options: Ref) -> Ref;
 }
 
-pub struct Image(Ref);
+// Keep one display-sized bitmap per pose. Replaying a note or moving the
+// meter shouldn't resample a 22-megapixel image on every draw.
+pub struct Image {
+    png: &'static [u8],
+    cache: RefCell<Option<(usize, usize, Bitmap)>>,
+}
 
 impl Image {
-    pub fn png(bytes: &[u8]) -> Option<Self> {
-        // SAFETY: CFData copies the slice. Each successful Create owns
-        // one reference. The CGImage retains its own backing storage.
+    pub fn png(png: &'static [u8]) -> Self {
+        Self {
+            png,
+            cache: RefCell::new(None),
+        }
+    }
+}
+
+struct Bitmap(Ref);
+
+impl Bitmap {
+    fn decode(bytes: &'static [u8]) -> Option<Self> {
+        // SAFETY: The embedded image lives for the entire process. The null
+        // allocator prevents CFData from freeing it. Balance every Create.
         unsafe {
-            let data = CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize);
+            let data = CFDataCreateWithBytesNoCopy(
+                null(),
+                bytes.as_ptr(),
+                bytes.len() as isize,
+                kCFAllocatorNull,
+            );
             if data.is_null() {
                 return None;
             }
@@ -102,14 +140,39 @@ impl Image {
             (!image.is_null()).then(|| Self(image))
         }
     }
+    fn downsample(self, width: usize, height: usize) -> Self {
+        // SAFETY: The source owns the colour space throughout the draw.
+        // Quartz allocates the pixel buffer. CreateImage retains the result
+        // after the context is released. Fall back to the source on failure.
+        unsafe {
+            let space = CGImageGetColorSpace(self.0);
+            if width == 0 || height == 0 || width >= CGImageGetWidth(self.0) || space.is_null() {
+                return self;
+            }
+            // kCGImageByteOrder32Little | kCGImageAlphaPremultipliedFirst.
+            let c = CGBitmapContextCreate(null_mut(), width, height, 8, width * 4, space, 0x2002);
+            if c.is_null() {
+                return self;
+            }
+            CGContextSetBlendMode(c, 17); // kCGBlendModeCopy, including transparent pixels
+            CGContextSetInterpolationQuality(c, 3);
+            CGContextDrawImage(c, Rect(0., 0., width as f64, height as f64), self.0);
+            let scaled = CGBitmapContextCreateImage(c);
+            CGContextRelease(c);
+            if scaled.is_null() { self } else { Self(scaled) }
+        }
+    }
 }
-impl Drop for Image {
+impl Drop for Bitmap {
     fn drop(&mut self) {
         // SAFETY: only owned, non-null images are wrapped.
         unsafe { CFRelease(self.0) }
     }
 }
-pub struct Canvas(Ctx);
+pub struct Canvas {
+    ctx: Ctx,
+    resizing: bool,
+}
 
 pub fn mix(from: u32, to: u32, amount: f64) -> u32 {
     let part = |s: u32| {
@@ -136,10 +199,10 @@ pub enum Align {
 }
 
 impl Canvas {
-    /// SAFETY: c must be the live CGContext of this NSView's drawRect: call.
+    /// SAFETY: c must be a live drawing context (normally NSView's drawRect:).
     /// Only lend the wrapper until drawing returns, never transfer ownership.
-    pub unsafe fn with(c: Ctx, draw: impl FnOnce(&Self)) {
-        let canvas = Canvas(c);
+    pub unsafe fn with(c: Ctx, resizing: bool, draw: impl FnOnce(&Self)) {
+        let canvas = Canvas { ctx: c, resizing };
         // SAFETY: scoped to the host's synchronous draw callback.
         unsafe {
             CGContextSaveGState(c);
@@ -153,41 +216,72 @@ impl Canvas {
         let [a, b, c, d, x, y] = matrix;
         // SAFETY: balanced state operations on the borrowed context.
         unsafe {
-            CGContextSaveGState(self.0);
-            CGContextConcatCTM(self.0, Transform(a, b, c, d, x, y));
+            CGContextSaveGState(self.ctx);
+            CGContextConcatCTM(self.ctx, Transform(a, b, c, d, x, y));
             draw();
-            CGContextRestoreGState(self.0);
+            CGContextRestoreGState(self.ctx);
         }
     }
-    pub fn image(&self, image: &Image, x: f64, y: f64, width: f64, height: f64) {
+    /// Draw once per device pixel, returning the same pixel-aligned bounds
+    /// for the wire and key overlays. The piano has no rotation or shear.
+    pub fn image(&self, image: &Image, [x, y, w, h]: [f64; 4]) -> Option<[f64; 4]> {
+        // SAFETY: Convert with the same live CTM, including the backing scale.
+        let device = unsafe { CGContextConvertRectToDeviceSpace(self.ctx, Rect(x, y, w, h)) };
+        let Rect(dx, dy, dw, dh) = device;
+        let (width, height) = (dw.round() as usize, dh.round() as usize);
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let mut cache = image.cache.borrow_mut();
+        // During a live resize, stretch the last good bitmap until AppKit
+        // settles on a size. Do not decode all the pixels at every mouse move.
+        if cache
+            .as_ref()
+            .is_none_or(|&(cw, ch, _)| !self.resizing && (cw, ch) != (width, height))
+        {
+            let source = Bitmap::decode(image.png)?;
+            *cache = Some((width, height, source.downsample(width, height)));
+        }
+        let (_, _, bitmap) = cache.as_ref()?;
+        let pixels = Rect(dx.round(), dy.round(), width as f64, height as f64);
+        // SAFETY: Pixel coordinates are converted back in the same context.
+        let Rect(x, y, w, h) = unsafe { CGContextConvertRectToUserSpace(self.ctx, pixels) };
         // NSView is flipped, Quartz images use a bottom-left origin.
-        self.group([1., 0., 0., -1., x, y + height], || {
+        self.group([1., 0., 0., -1., x, y + h], || {
             // SAFETY: both references are live for this synchronous draw.
             unsafe {
-                CGContextSetInterpolationQuality(self.0, 3);
-                CGContextDrawImage(self.0, Rect(0., 0., width, height), image.0);
+                let quality = if self.resizing {
+                    2
+                } else if CGImageGetWidth(bitmap.0) == width {
+                    1
+                } else {
+                    3
+                };
+                CGContextSetInterpolationQuality(self.ctx, quality);
+                CGContextDrawImage(self.ctx, Rect(0., 0., w, h), bitmap.0);
             }
         });
+        Some([x, y, w, h])
     }
     fn color(&self, color: u32) {
         let [r, g, b] = rgb(color);
         // SAFETY: channel values are normalized for the live drawing context.
         unsafe {
-            CGContextSetRGBFillColor(self.0, r, g, b, 1.);
+            CGContextSetRGBFillColor(self.ctx, r, g, b, 1.);
         }
     }
     pub fn rect(&self, x: f64, y: f64, w: f64, h: f64, color: u32) {
         self.color(color);
         // SAFETY: CGRect is four consecutive CGFloats on 64-bit macOS.
         unsafe {
-            CGContextFillRect(self.0, Rect(x, y, w, h));
+            CGContextFillRect(self.ctx, Rect(x, y, w, h));
         }
     }
     pub fn circle(&self, x: f64, y: f64, r: f64, color: u32) {
         self.color(color);
         // SAFETY: same context and rectangle layout as rect().
         unsafe {
-            CGContextFillEllipseInRect(self.0, Rect(x - r, y - r, 2. * r, 2. * r));
+            CGContextFillEllipseInRect(self.ctx, Rect(x - r, y - r, 2. * r, 2. * r));
         }
     }
     pub fn round(&self, x: f64, y: f64, w: f64, h: f64, r: f64, color: u32) {
@@ -196,21 +290,21 @@ impl Canvas {
         unsafe {
             let path = CGPathCreateWithRoundedRect(Rect(x, y, w, h), r, r, null());
             if !path.is_null() {
-                CGContextBeginPath(self.0);
-                CGContextAddPath(self.0, path);
+                CGContextBeginPath(self.ctx);
+                CGContextAddPath(self.ctx, path);
                 CGPathRelease(path);
-                CGContextFillPath(self.0);
+                CGContextFillPath(self.ctx);
             }
         }
     }
     fn path(&self, p: &[Point]) {
         // SAFETY: synchronous point-by-point transfer, no slice pointer retained.
         unsafe {
-            CGContextBeginPath(self.0);
+            CGContextBeginPath(self.ctx);
             if let Some((&(x, y), rest)) = p.split_first() {
-                CGContextMoveToPoint(self.0, x, y);
+                CGContextMoveToPoint(self.ctx, x, y);
                 for &(x, y) in rest {
-                    CGContextAddLineToPoint(self.0, x, y);
+                    CGContextAddLineToPoint(self.ctx, x, y);
                 }
             }
         }
@@ -220,8 +314,8 @@ impl Canvas {
         self.color(color);
         // SAFETY: complete and consume this context's current path.
         unsafe {
-            CGContextClosePath(self.0);
-            CGContextFillPath(self.0);
+            CGContextClosePath(self.ctx);
+            CGContextFillPath(self.ctx);
         }
     }
     pub fn line(&self, p: &[Point], width: f64, color: u32) {
@@ -229,19 +323,19 @@ impl Canvas {
         let [r, g, b] = rgb(color);
         // SAFETY: stroke the path constructed on this same context.
         unsafe {
-            CGContextSetRGBStrokeColor(self.0, r, g, b, 1.);
-            CGContextSetLineWidth(self.0, width);
-            CGContextStrokePath(self.0);
+            CGContextSetRGBStrokeColor(self.ctx, r, g, b, 1.);
+            CGContextSetLineWidth(self.ctx, width);
+            CGContextStrokePath(self.ctx);
         }
     }
     // A lacquer reflection must leave the brighter brass inlay visible.
     pub fn reflected_key(&self, shape: &[Point], color: u32) {
         // SAFETY: kCGBlendModeLighten is 5. Scope it to this one fill.
         unsafe {
-            CGContextSaveGState(self.0);
-            CGContextSetBlendMode(self.0, 5);
+            CGContextSaveGState(self.ctx);
+            CGContextSetBlendMode(self.ctx, 5);
             self.poly(shape, color);
-            CGContextRestoreGState(self.0);
+            CGContextRestoreGState(self.ctx);
         }
     }
     pub fn segments(
@@ -259,17 +353,17 @@ impl Canvas {
         // SAFETY: each disjoint subpath belongs to the borrowed draw context.
         // Butt caps end the light at the visible edge of each obstruction.
         unsafe {
-            CGContextSaveGState(self.0);
-            CGContextSetLineCap(self.0, 0);
-            CGContextBeginPath(self.0);
+            CGContextSaveGState(self.ctx);
+            CGContextSetLineCap(self.ctx, 0);
+            CGContextBeginPath(self.ctx);
             for [(x, y), (u, v)] in lines {
-                CGContextMoveToPoint(self.0, x, y);
-                CGContextAddLineToPoint(self.0, u, v);
+                CGContextMoveToPoint(self.ctx, x, y);
+                CGContextAddLineToPoint(self.ctx, u, v);
             }
-            CGContextSetRGBStrokeColor(self.0, r, g, b, alpha);
-            CGContextSetLineWidth(self.0, width);
-            CGContextStrokePath(self.0);
-            CGContextRestoreGState(self.0);
+            CGContextSetRGBStrokeColor(self.ctx, r, g, b, alpha);
+            CGContextSetLineWidth(self.ctx, width);
+            CGContextStrokePath(self.ctx);
+            CGContextRestoreGState(self.ctx);
         }
     }
     pub fn text_fit(&self, value: &str, at: Point, width: f64, size: f64, color: u32) {
@@ -284,7 +378,7 @@ impl Canvas {
             Font::Bold => 3,
         };
         let [r, g, b] = rgb(color);
-        let c = self.0;
+        let c = self.ctx;
         // SAFETY: CF copies the UTF-8 bytes. The non-retaining dictionary
         // borrows both attributes only while the matching owned references
         // are alive. Release all create-rule objects in reverse order.
@@ -349,6 +443,42 @@ impl Canvas {
             for item in [text, attrs, ink, font, string] {
                 CFRelease(item);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portrait_uses_the_backing_scale_and_refreshes_after_live_resize() {
+        let photo = Image::png(include_bytes!("../../macos/grand/shut.png"));
+        let source = Bitmap::decode(photo.png).unwrap();
+        // SAFETY: The decoded image owns the RGB space for the test. The
+        // context owns its storage and stays live for all three draws.
+        unsafe {
+            let space = CGImageGetColorSpace(source.0);
+            let ctx = CGBitmapContextCreate(null_mut(), 256, 256, 8, 1024, space, 0x2002);
+            assert!(!ctx.is_null());
+            let draw = |width, resizing| {
+                Canvas::with(ctx, resizing, |c| {
+                    c.group([2., 0., 0., -2., 0., 256.], || {
+                        let bounds = c.image(&photo, [0.15, 0.15, width, 39.5]).unwrap();
+                        // All four edges used for key and string projection
+                        // must land on device pixels in the flipped context.
+                        assert!(bounds.iter().all(|x| (x * 2.).fract() == 0.));
+                    });
+                });
+                let cache = photo.cache.borrow();
+                let (w, h, bitmap) = cache.as_ref().unwrap();
+                assert_eq!(CGImageGetWidth(bitmap.0), *w);
+                (*w, *h)
+            };
+            assert_eq!(draw(65., false), (130, 79));
+            assert_eq!(draw(99.4, true), (130, 79));
+            assert_eq!(draw(99.4, false), (199, 79));
+            CGContextRelease(ctx);
         }
     }
 }

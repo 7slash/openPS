@@ -139,7 +139,7 @@ OPENPS_TEST_MIDI="/path/to/performance.mid" cargo test --release --offline --bin
 
 ### Piano artwork
 
-The [concert grand model](art/cfx/README.md) is built in SolidCraft and lit offline in Blender. The app ships with two camera angles and three lid positions per angle. The [drawing code](src/mac/grand.rs) loads each PNG and its matching highlight coordinates on first use. The audio thread never reads these files.
+The [concert grand model](art/cfx/README.md) is built in SolidCraft and lit offline in Blender. The app embeds two camera angles and three lid positions per angle. The [drawing code](src/mac/grand.rs) loads each portrait and its matching highlight coordinates on demand. It caches a bitmap at the display's pixel scale and draws the active keys and individual strings over it. These assets stay on the UI thread.
 
 A normal build uses the checked-in assets. To regenerate them on macOS with SolidCraft and Blender installed, run the following from the project root. The last command replaces the six PNG and `.marks` pairs under `macos/grand` and tests them.
 

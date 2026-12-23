@@ -34,9 +34,9 @@ fn point(data: &mut &[u8]) -> Option<Point> {
 }
 
 impl View {
-    fn load(png: &[u8], mut marks: &[u8]) -> Option<Self> {
+    fn load(png: &'static [u8], mut marks: &[u8]) -> Option<Self> {
         marks = marks.strip_prefix(b"OPS2")?;
-        let piano = Image::png(png)?;
+        let piano = Image::png(png);
         let mut notes = Vec::with_capacity(88);
         for _ in 0..88 {
             let (&vertices, rest) = marks.split_first()?;
@@ -181,7 +181,9 @@ impl Portrait {
     pub fn draw(self, c: &Canvas, lid: f32, held: &[bool; 88]) {
         let Self { x, y, w, h, angle } = self;
         self.view(lid, |view| {
-            c.image(&view.piano, x, y, w, h);
+            let Some([x, y, w, h]) = c.image(&view.piano, [x, y, w, h]) else {
+                return;
+            };
             if !held.contains(&true) {
                 return;
             }
@@ -196,33 +198,36 @@ impl Portrait {
                     c.poly(&note.key, 0xffad46);
                 }
             });
-            // Gold aura and hot core follow the exact wire path. Batch by
-            // projected gauge so a full chord uses a bounded number of strokes.
+            // Paint all halos before the cores. Keep each note's paths local
+            // so Quartz needn't rasterize a single path across the whole harp.
             let size = w / 650.;
             let gauges = if angle == Angle::Front {
                 [0.34, 0.53, 0.78, 1.04]
             } else {
                 [0.20, 0.32, 0.46, 0.65]
             };
-            let spans = active.flat_map(|n| n.wires.iter().flatten());
             for (spread, color, alpha) in [
                 (3.1, 0xff7911, 0.28),
                 (1.65, 0xffab25, 0.80),
                 (1., 0xfffbd6, 1.),
             ] {
-                let mut low = 0.;
-                for width in gauges {
-                    let high = if width == gauges[3] {
-                        f64::INFINITY
-                    } else {
-                        width * 1.20
-                    };
-                    let lines = spans
-                        .clone()
-                        .filter(|s| (low..high).contains(&(s.diameter * 650.)))
-                        .map(|s| s.ends.map(|(u, v)| (x + u * w, y + v * h)));
-                    c.segments(lines, width * size * spread, color, alpha);
-                    low = high;
+                for note in active.clone() {
+                    let mut low = 0.;
+                    for (i, width) in gauges.into_iter().enumerate() {
+                        let high = if i + 1 == gauges.len() {
+                            f64::INFINITY
+                        } else {
+                            width * 1.20
+                        };
+                        let lines = note
+                            .wires
+                            .iter()
+                            .flatten()
+                            .filter(|s| (low..high).contains(&(s.diameter * 650.)))
+                            .map(|s| s.ends.map(|(u, v)| (x + u * w, y + v * h)));
+                        c.segments(lines, width * size * spread, color, alpha);
+                        low = high;
+                    }
                 }
             }
         });
