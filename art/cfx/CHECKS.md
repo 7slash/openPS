@@ -9,6 +9,7 @@ The [CFX specifications](https://uk.yamaha.com/en/musical-instruments/pianos/pro
 | Keyboard share of front | 80.5% ± 0.5 percentage points | 1234.13 / 1534 = 80.45% |
 | Natural keys | 52 keys, about 148 deep | 23.75 pitch, 0.87 side gap, 148.7 including lip, tops at 740 |
 | Sharps | 36 keys, 12 above naturals | Lofted to 9.44 playing width at 752 |
+| Fallboard | SEVENSLASH centred just above the keys | Ten separate brass outlines, 21.4 cap height, 0.68 projection, backs at Y = 177 |
 | Upper frame | Continuous central crossing | One closed shell with two interior windows, a forked tail and two treble spurs |
 | Rear fork | Open at the rim with a recessed shelf | Two rib roots seated 2.4 into the bell in the studio, eight bores 31 deep on a shelf 11 below the brow |
 | Bell casting | Eight open ports and a recessed seat | Eight through 42, one blind 18, centres and diameters within 0.01 of layout |
@@ -19,7 +20,7 @@ The [CFX specifications](https://uk.yamaha.com/en/musical-instruments/pianos/pro
 | Solid desk | 9–16 rise, no holes | 12 rise between shoulders and centre in panel coordinates, 0 holes |
 | Pedals | 115–133 reach, 67–74 centres, under 35 wide | 128 projection, 69 at stems, 31.72 spoon width |
 | Rebuild | Vary keybed thickness 45 → 43 → 45 | Keybed and both returns move together, bottom 615 → 617 → 615, top fixed at 660 |
-| Native audit | No unconstrained sketches or overlaps | 904 closed solids, 364 fixed sketches, 0 interfering or unchecked pairs |
+| Native audit | No unconstrained sketches or overlaps | 914 closed solids, 374 fixed sketches, 0 interfering or unchecked pairs |
 
 [Build instructions](README.md) run the SolidCraft solver, interference check and measurement pass. [verify.py](verify.py) reopens the actual drawing, checks two thickness values, measures the keys and pedals and asks the native kernel to classify holes. The 0.01 mm test verifies translation of the design coordinates into the CAD file. It does not measure agreement with a physical piano to that precision.
 

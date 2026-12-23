@@ -20,7 +20,7 @@ def measure(output, *args):
 def bodies(output, *args):
     result = measure(output, "eval", *args)
     items = {b["name"]: b for b in result["bodies"]}
-    assert len(items) == len(result["bodies"]) == 904
+    assert len(items) == len(result["bodies"]) == 914
     assert all(b["closed"] and b["kernel"]["shells"] == 1 for b in items.values())
     return items
 
@@ -31,7 +31,7 @@ for name in ("Keybed", "Bass_return", "Treble_return"):
     for parts, z in ((thin, 617), (model, 615)):
         box = parts[name]["bbox"]
         assert (box["min"][2], box["max"][2]) == (z, 660)
-print("Both rebuilds have 904 closed solids. Keybed and returns 43 → 45 mm.")
+print("Both rebuilds have 914 closed solids. Keybed and returns 43 → 45 mm.")
 
 
 def point(name, edge="min"):
@@ -42,6 +42,12 @@ def width(name):
     return point(name, "max")[0] - point(name)[0]
 
 
+# The ten letters are seated on the front face of the fallboard.
+letters = sorted(n for n in model if n.startswith("Inlay_"))
+assert "".join(name[-1] for name in letters) == "SEVENSLASH"
+assert abs(point(letters[0])[0] + point(letters[-1], "max")[0]) < .01
+assert all(abs(point(n, "max")[1] - point("Fallboard")[1]) < .01 for n in letters)
+assert all(point(a, "max")[0] < point(b)[0] for a,b in zip(letters, letters[1:]))
 assert width("Bent_rim") == 1600 and point("Bent_rim", "max")[1] == 2750
 assert point("Keybed")[1] == 0
 for prefix, count in (("Natural_", 52), ("Sharp_", 36), ("Damper_", 68),

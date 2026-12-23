@@ -104,6 +104,7 @@ include('lyre')
 include('details')
 include('supports')
 if stage>=7:include('interior')
+if stage>=8:include('lettering')
 colors=dict(ink='#1c1e24',satin='#292b2d',brass='#d6a258',shadow='#0c0c0c',wood='#742e1d',spruce='#d69555',ivory='#fcf5e4',felt='#9b1123',plate='#d88737',steel='#aeb2c0',ebony='#16151a',copper='#a5532c',nickel='#a39a87')
 for m,c in colors.items():
     names=[n for n,v in parts.items() if v['mat']==m]

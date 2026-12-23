@@ -1,6 +1,6 @@
 # Concert grand · casting study
 
-Open [Concert-Grand.sc](Concert-Grand.sc) in SolidCraft for the editable assembly. All dimensions are in millimetres and the player sits at negative Y. The case has a full-length curved rim, split lid, 88 keys, solid crowned music desk, plate, strings, pins, damper heads, pedal lyre and double casters. The case and plate are unbranded.
+Open [Concert-Grand.sc](Concert-Grand.sc) in SolidCraft for the editable assembly. All dimensions are in millimetres and the player sits at negative Y. The case has a full-length curved rim, split lid, 88 keys, solid crowned music desk, plate, strings, pins, damper heads, pedal lyre and double casters. The polished fallboard carries ten individual SEVENSLASH letters. Their [outlines](lettering.py) are drawn directly in the model without a font file. The plate and rim have no logos.
 
 For the finished surfaces, use the Blender scene. It reads the exported solids, rounds the casting sections, reconstructs string and tuning hardware from the same coordinates, and adds procedural wood, lacquer, metal and key surfaces. The saved scene opens on the studio camera. The three USDZ files carry simpler materials for portable inspection. The plate study removes the lid, prop assembly and music desk. Bare-Casting.usdz isolates the frame in neutral gray. The review commands below leave the application assets alone.
 

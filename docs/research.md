@@ -2,6 +2,10 @@
 
 Use this log to connect a listening observation to its sources, baseline revision, experiment, decision and remaining uncertainty. Keep recordings outside the build. Evidence about the response of one piano does not establish a target level for another.
 
+## 2026-12-22 · SEVENSLASH fallboard and wire visibility
+
+Starting from `956b850`, the player's close front photograph located the gold lettering over the reflected key tops. The [lettering](../art/cfx/lettering.py) uses original capital outlines and measured spacing on the front plane. The letter dimensions are estimates. The SolidCraft command reference for custom planes and extrusion profiles guided the ten raised brass solids, including the counter in the A. The two keybed thickness checks retained 914 closed bodies. No font file or photographic texture is used.
+
 ## 2026-12-22 · Bass foot, hitch table and plate openings
 
 The starting point was `96019d2`. The player supplied a head-on photograph of the installed plate, two gray views of the isolated casting and a marked overhead preview. The isolated views show a forked base where the large bass strut reaches the pin field, a shorter intermediate stay, a diagonal support under the crossing, and an open bass side. The previously supplied overhead photo locates a recessed landing and a row of eight pins in the tail window. The earlier preview had an isolated dark strip and two extra red arcs. The revised felt runs follow the modeled afterlengths. No photograph is embedded in the model.
