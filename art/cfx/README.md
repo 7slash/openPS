@@ -4,10 +4,6 @@ Open [Concert-Grand.sc](Concert-Grand.sc) in SolidCraft for the editable assembl
 
 For the finished surfaces, use the Blender scene. It reads the exported solids, rounds the casting sections, reconstructs string and tuning hardware from the same coordinates, and adds procedural wood, lacquer, metal and key surfaces. The saved scene opens on the studio camera. The three USDZ files carry simpler materials for portable inspection. The plate study removes the lid, prop assembly and music desk. Bare-Casting.usdz isolates the frame in neutral gray. The review commands below leave the application assets alone.
 
-## README illustration
-
-Run `python3 art/cfx/grand.py 8` and then `python3 art/cfx/diagram.py` from the repository root to regenerate the desktop and mobile SVGs. The diagram uses the plan, keyboard and wire coordinates from the stage 8 export. The teal contours and header waveform are illustrative. The two SVGs stand alone and contain no external assets.
-
 ## Rebuild the review
 
 From the repository root, use Python 3, SolidCraft with its CLI, and Blender (tested with 5.3.1). No network, texture downloads or reference images are needed. Set SOLIDCRAFT_CLI to override the macOS executable and NO_GPU=1 to render on the CPU. Intermediate files go to target/cfx2 and review files to dist/cfx2.
