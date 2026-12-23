@@ -7,6 +7,9 @@
   <strong>A physically simulated (no samples) concert grand for macOS, written in Rust.</strong>
 </p>
 
+> [!IMPORTANT]
+> **openPS is still in alpha.** The piano is playable and the audio engine is in good shape, but you may encounter bugs in the app.
+
 <p align="center">
   <a href="https://ko-fi.com/S6Q42CZ02E"><img src="docs/support.svg" width="198" height="40" alt="Support me on Ko-fi"></a>
 </p>
