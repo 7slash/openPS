@@ -46,6 +46,16 @@ The survey grid in drawing.py defines the outline and the section equations. int
 
 After building stage 8, run `sh art/cfx/app.sh` to refresh the checked-in assets for openPS. The instrument views hide the desk to expose the wire courses. The straight-on portrait has extra height. The toolbars frame the keyboard at the default window size and more of the instrument is visible in taller windows. The fallboard has a glossy black finish separate from the satin music desk.
 
+Each portrait renders in its own Blender process. The Front set uses narrow reflection cards at the cheeks, slip and lower rails. They leave the existing lacquer finish intact. Both angles render 4160 pixels wide with up to 512 samples per pixel, an adaptive threshold of 0.004 and at least 64 samples before adaptation. High-quality denoising uses albedo and normal guides with accurate prefiltering. The full set can take hours. The current tile and sample counts are in `target/cfx2/blender-live-.log`.
+
 [views.py](views.py) projects the lit surfaces using the pose and camera of each PNG. It traces visibility along each actual wire, including the short sections at the tuning and hitch pins. A ray must hit that piece of wire first. Crossings and obstructions can split it into several visible spans. In Front, the same key outlines drive the highlights and mouse input, including the narrow parts of the naturals between the raised sharps. Side highlights the exposed ends.
 
 The binary `.marks` format starts with `OPS2`, then 88 records from A0 to C8. Each record has a one-byte vertex count, then the key and reflected key outlines, both with that many points. A one-byte wire count follows. Each of the one to three wires has a 16-bit span count and that many triples of start point, end point and projected diameter. A hidden wire has a count of zero. Coordinates and diameters are unsigned little-endian 16-bit fractions. Points are relative to the image width and height from the upper left. Diameters are relative to the width. Regenerate both files together whenever a camera, key profile or wire path changes.
+
+To check the packed coordinates against the stage 8 meshes without rendering the portraits again, run the following from the project root. Use the same Blender version and worker count as the render.
+
+```sh
+CHECK_MARKS=1 blender -b --factory-startup -t 6 --python-exit-code 1 -P art/cfx/studio.py -- 8 front-open,front-half,front-shut,open,half,shut 4160 512
+```
+
+[check_marks.py](check_marks.py) reconstructs rays through the stored outlines at three depths per key. Each visible span gets a midpoint test plus two further tests when longer than six pixels. At string crossings even a hit on another wire of the same note fails the check.

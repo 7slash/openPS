@@ -38,9 +38,12 @@ for (nm,a,b,r,k),pin in zip(scale['wires'],scale['pins']):
     for pt in (head,head+d*11):
         cyl(pt-V((1.15,0,8)),pt+V((.6,0,4.2)),1.12,'plated pin','Bridge pins',10,.38)
     if k<22:
+        coils=('Winding terminations','copper')
+        first=len(batches[coils][1])
         for j in range(11):
             torus(V(a)+d*(44+j*1.26),d,r,.235,'copper','Winding terminations',10,5)
             torus(V(b)-d*(26+j*1.26),d,r,.21,'copper','Winding terminations',10,5)
+        tag_wire(nm,coils,first)
     vx,vy,vz=pin
     spin(pin,Z,[(0,5.1),(.7,5.1),(1.2,4.3),(1.9,3.55)],'bronze','Pin bushings',14)
     torus((vx,vy,vz+1.2),Z,4,.46,'gold edge','Pin bushings',12,5)

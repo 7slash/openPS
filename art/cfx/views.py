@@ -100,11 +100,10 @@ def marks(n):
         data.extend(struct.pack('<HH',round(65535*uv.x),round(65535*uv.y)))
 
     # Probe along the projected centreline at subpixel intervals. Match the
-    # first surface hit to this exact piece of wire, including at crossings.
+    # first surface hit to this wire, including its copper windings.
     # The records for a hidden wire are retained with zero runs.
-    def spans(piece):
-        a,b,radius,batch,faces=piece
-        obj=batch_objects[batch]
+    def spans(name,piece):
+        a,b,radius=piece
         delta=b-a
         length=((project(b)-project(a))*size).length
         steps=max(2,math.ceil(1.5*length))
@@ -113,7 +112,7 @@ def marks(n):
             p=a+delta*(j/steps)
             ray=(p-eye).normalized()
             hit,_,_,idx,owner,_=S.ray_cast(graph,eye,ray,distance=S.camera.data.clip_end)
-            visible=hit and owner==obj and idx in faces
+            visible=hit and owner in wire_owner and wire_owner[owner].get(idx)==name
             if visible:
                 if first is None:first=j
             if first is not None and (not visible or j==steps):
@@ -148,6 +147,13 @@ def marks(n):
             assert left<=lo<hi<=right
             outline.extend([(right,shoulder),(hi,shoulder),(hi,171),(lo,171),
                             (lo,shoulder),(left,shoulder)])
+        elif m==108:
+            # The treble end block hides the back of C8 from the side.
+            # Intersect sightlines through its near corner with the key top.
+            eye=side.location*1000
+            def edge(px):
+                return 26+(620-px)*(26-eye.y)/(eye.x-620)
+            outline.extend([(right,edge(right)),(left,edge(left))])
         else:
             outline.extend([(right,75.6),(left,75.6)])
         return [(px,py,740.3) for px,py in outline]
@@ -155,7 +161,7 @@ def marks(n):
     courses=[[] for _ in runs]
     for name,_,_,_,key_index in scale['wires']:
         assert name in wire_paths
-        courses[key_index].append(wire_paths[name])
+        courses[key_index].append(name)
     assert len(wire_paths)==len(scale['wires'])==243
     assert len(layout['keys'])==len(runs)==88
     count=lit=0
@@ -166,8 +172,9 @@ def marks(n):
         for px,py,pz in key:point2(project(V((px,354-py,pz))*.001))
         assert len(courses[i])==unisons
         data.append(unisons)
-        for wire in courses[i]:
-            segments=[] if n.endswith('shut') else [s for part in wire for s in spans(part)]
+        for name in courses[i]:
+            segments=[] if n.endswith('shut') else [
+                s for part in wire_paths[name] for s in spans(name,part)]
             data.extend(struct.pack('<H',len(segments)))
             count+=len(segments)
             lit+=bool(segments)

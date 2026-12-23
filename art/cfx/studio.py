@@ -200,7 +200,10 @@ def render(n):
     S.render.filepath=str(dest/(os.environ.get('TAG','')+n+'.png'))
     print('Render',S.render.filepath,flush=True)
     bpy.ops.render.render(write_still=True)
-for n in names:render(n)
+if os.getenv('CHECK_MARKS'):
+    exec((src/'check_marks.py').read_text())
+else:
+    for n in names:render(n)
 if os.getenv('SAVE_STUDIO'):
     pose('hero')
     S.render.filepath='//Concert.png'
