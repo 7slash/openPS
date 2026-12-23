@@ -3,6 +3,11 @@
 A playable, sample-free concert grand in Rust. The first voicing takes the 2022 Yamaha CFX as its reference. Geometry, masses, losses and the acoustic response are estimates. See [the physical model](docs/model.md) for assumptions, equations and calibration work.
 See the [research log](docs/research.md) for sources, experiments and listening checks, the [progress notes](docs/progress.md) for earlier revisions and the [0.7 simulation audit](docs/audit.md) for the original assessment.
 
+<picture>
+  <source media="(max-width: 700px)" srcset="docs/inside-openps-mobile.svg">
+  <img src="docs/inside-openps.svg" width="100%" alt="Anatomy of openPS. The key action and felt hammers drive 243 strings across 88 keys. Bridges, soundboard, air, lid, dampers and pedals interact at 48,000 steps per second, without recorded samples.">
+</picture>
+
 ## Play
 
 Open **dist/openPS.app** on this Mac. Start with the **A**, **D** and **G** keys for C major, then hold **Space** as you release them. Click **?** or press **/** for the in-app guide.
