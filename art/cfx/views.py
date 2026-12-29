@@ -117,6 +117,8 @@ def marks(n):
         length=((project(b)-project(a))*size).length
         steps=max(2,math.ceil(3*length))
         def visible(t):
+            at=project(a+delta*t)
+            if not (0<at.x<1 and 0<at.y<1):return False
             ray=(a+delta*t-eye).normalized()
             hit,_,_,idx,owner,_=S.ray_cast(graph,eye,ray,distance=S.camera.data.clip_end)
             return hit and owner in wire_owner and wire_owner[owner].get(idx)==name

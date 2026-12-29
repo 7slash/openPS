@@ -42,12 +42,8 @@ def width(name):
     return point(name, "max")[0] - point(name)[0]
 
 
-# The ten letters are seated on the front face of the fallboard.
-letters = sorted(n for n in model if n.startswith("Inlay_"))
-assert "".join(name[-1] for name in letters) == "SEVENSLASH"
-assert abs(point(letters[0])[0] + point(letters[-1], "max")[0]) < .01
-assert all(abs(point(n, "max")[1] - point("Fallboard")[1]) < .01 for n in letters)
-assert all(point(a, "max")[0] < point(b)[0] for a,b in zip(letters, letters[1:]))
+# The fallboard is plain, without a name.
+assert not any(n.startswith("Inlay_") for n in model)
 assert width("Bent_rim") == 1600 and point("Bent_rim", "max")[1] == 2750
 assert point("Keybed")[1] == 0
 for prefix, count in (("Natural_", 52), ("Sharp_", 36), ("Damper_", 68),

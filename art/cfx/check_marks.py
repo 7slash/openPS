@@ -20,7 +20,7 @@ def check_marks(view):
         ray = (basis @ V((x, y, frame[0].z))).normalized()
         hit, p, normal, face, obj, _ = S.ray_cast(graph, eye, ray)
         assert hit, (view, uv)
-        if reflected and not obj.name.startswith("Inlay_"):
+        if reflected:
             assert obj.name == "Fallboard", (view, uv, obj.name)
             ray = ray.reflect(normal)
             hit, _, _, face, obj, _ = S.ray_cast(graph, p + ray * .00005, ray)
@@ -44,7 +44,7 @@ def check_marks(view):
         vertices = byte()
         assert vertices in (4, 8)
         # Check both halves of each natural, including the narrower part
-        # between raised sharps. Brass can cover a reflection on the board.
+        # between raised sharps.
         sections = [(0, 1, 2, -1)]
         if vertices == 8:
             sections.append((6, 3, 4, 5))
@@ -58,8 +58,6 @@ def check_marks(view):
                     for across in (.05, .5, .95):
                         obj, _ = pick(u.lerp(v, across), reflected)
                         key_checks += 1
-                        if reflected and obj.name.startswith('Inlay_'):
-                            continue
                         assert obj.name in key_names, (view, midi, reflected, depth, across, obj.name)
         for _ in range(byte()):
             name, *_, key = next(wires)

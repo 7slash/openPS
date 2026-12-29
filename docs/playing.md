@@ -4,7 +4,7 @@
 
 ## Play a chord
 
-openPS sends stereo audio to the default audio output on your Mac. The **Volume** control changes only the output of openPS.
+openPS sends stereo audio to the default audio output on your computer. The **Volume** control changes only the output of openPS.
 
 1. Open openPS.
 2. Press **A**, **D**, and **G** together. You hear a C major chord.
@@ -16,7 +16,7 @@ If a note continues to sound unexpectedly, press **Escape**. This stops playback
 
 ## Keyboard and mouse
 
-The shortcuts use physical key positions. The table shows the labels on a US keyboard.
+The shortcuts use physical key positions. The table shows the labels on a US keyboard. On Windows, the app shows the labels of the active keyboard layout.
 
 | Key | Function |
 |---|---|
@@ -26,11 +26,11 @@ The shortcuts use physical key positions. The table shows the labels on a US key
 | **↑** or **↓** | Increase or decrease the velocity for the computer keyboard. |
 | **C**, **V**, **Space** | Operate the soft, sostenuto, and sustain pedals, respectively. |
 | **R** | Start or stop a recording. |
-| **Command-O** | Open a MIDI file. Playback starts immediately. |
+| **Command-O**, or **Ctrl-O** on Windows | Open a MIDI file. Playback starts immediately. |
 | **Return** | Pause or continue playback. After the last note, start again from the beginning. |
 | **Escape** | Stop all sound and playback. |
 | **/** | Show the control guide. |
-| **Command-Q** | Close openPS. |
+| **Command-Q**, or **Alt-F4** on Windows | Close openPS. |
 
 Only notes from A0 to C8 can sound. At the limits of the keyboard, some shortcuts have no effect.
 
@@ -83,7 +83,7 @@ If **Too many simultaneous events** appears, check for duplicate tracks or repea
 
 ## Record a take
 
-A take is one stereo WAV file. It includes the piano sound and all changes to **Volume**, **Listening position**, **Lid position**, **Room**, and the pedals. The microphone, other applications, and the Mac speaker volume have no effect on the recording.
+A take is one stereo WAV file. It includes the piano sound and all changes to **Volume**, **Listening position**, **Lid position**, **Room**, and the pedals. The microphone, other applications, and the speaker volume have no effect on the recording.
 
 1. Make sure that you have approximately 17.3 MB of free disk space for each minute.
 2. Press **R** or click **Record** next to the pedals.
@@ -91,7 +91,7 @@ A take is one stereo WAV file. It includes the piano sound and all changes to **
 4. Play the performance.
 5. Wait until the last note fades.
 6. Press **R** again or click **Stop** next to the timer.
-7. Click the gold take number to show the file in Finder.
+7. Click the gold take number to show the file in Finder or Explorer.
 
 Before the first recording, **Takes** opens the folder. The first file name is usually `~/Music/openPS/openPS Take 001.wav`. Each new take has a different number. A normal application exit also completes the recording.
 
@@ -115,7 +115,7 @@ At **50% softer**, an input velocity of 64 gives a hammer velocity value of 48. 
 
 The graph uses the last input velocity. Before the first note, it uses 64. To restore the linear curve, click **Reset**.
 
-All connected MIDI keyboards use the same setting in `~/Library/Application Support/openPS/midi-curve`. The curve changes only live MIDI Note On velocities. It keeps the minimum and maximum velocities. It has no effect on files, releases, pedals, the mouse, or the computer keyboard.
+All connected MIDI keyboards use the same setting in `~/Library/Application Support/openPS/midi-curve`. On Windows, the file is `%APPDATA%\openPS\midi-curve`. The curve changes only live MIDI Note On velocities. It keeps the minimum and maximum velocities. It has no effect on files, releases, pedals, the mouse, or the computer keyboard.
 
 ## Playing dynamics
 
@@ -140,8 +140,11 @@ To compare positions, hold a chord. Select each position below **Lid position** 
 | **Player** | At the bench, you hear the soundboard, rim, and lid. The case reduces the sound from the hammer rail. |
 | **Strings** | Two receivers above the strings give a wide stereo image. The direct sound stays clear with the lid closed. |
 | **Hall** | Two receivers approximately 4 m away give a narrower stereo image and a softer initial sound. |
+| **Free** | You choose the place. A plan of the room appears. Drag the head to the place where you want to listen. |
 
-The application starts with **Player**, an open lid, **Hammer felt** at **100% harder**, and **Room** at **0%**. To hear the previous initial sound, select **Balanced** and **Strings**.
+In **Free**, the plan shows an area of 8 by 9 metres from above, with the keyboard at the bottom. The head always looks towards the tail of the piano. Thus, if you put it to the right of the piano, the piano is louder in your left ear. More distance makes the sound quieter and gives the reflections of the room a larger part. Increase **Room** to hear more of them. An open lid sends the high frequencies to the right. On the left, behind the lid, the sound is darker. If you put the head above the strings, you hear the sound inside the piano. You can move the head while notes sound.
+
+The application starts with **Player**, an open lid, **Hammer felt** at **Balanced**, and **Room** at **22%**.
 
 The three lid positions change the direct sound and the reflections inside the piano. With **Room** at **0%**, you still hear the piano body and lid. Increase **Room** to hear external reflections. At zero, these reflections fade and openPS clears their history.
 
@@ -159,10 +162,30 @@ The pedal mechanisms can produce sound without a key strike. To hear partial dam
 
 ## Audio and MIDI
 
-openPS checks CoreMIDI for devices each second. It accepts MIDI notes 21 through 108 on all channels. It also accepts CC120, CC121, and CC123.
+openPS checks for MIDI devices each second. It accepts MIDI notes 21 through 108 on all channels. It also accepts CC120, CC121, and CC123.
 
 All live MIDI devices and channels share the same notes and pedals. If you disconnect one device, openPS releases the MIDI holds for all devices. It keeps the computer keyboard and mouse holds separate.
 
 A Note Off velocity sets the return speed of the key. A Note On message with zero velocity gives a release velocity of 64.
 
 The host uses [CoreMIDI timestamps](https://developer.apple.com/documentation/coremidi/miditimestamp) to keep the time between notes in a chord. This can add one audio buffer of delay. See [MIDI timing](development.md#midi-timing).
+
+## Concert pitch
+
+Drag **Concert pitch** to set A4 from 400 Hz to 480 Hz. Notes that sound glide to the new pitch. Click the value to go back to 440 Hz. The app saves the value.
+
+## Moving parts
+
+The keys, damper heads, hammers and pedals in the picture follow the instrument model. A key lifts its own damper. The sustain pedal lifts all dampers, and a half-pressed pedal lifts them partly. The top 20 notes have no dampers. The polished fallboard shows the reflection of the moving keys.
+
+Select one of three camera angles:
+
+- **Side** shows the full piano.
+- **Front** shows the keys, dampers and pedals. Open the lid to see the dampers. Their travel is about three times larger than on a real piano, so that you can see it.
+- **Action** is a cutaway without the fallboard and the iron frame. It shows all 88 hammers. A hammer hits its strings, falls back and stays at the backcheck while you hold the key.
+
+When you change **Lid position**, the front leaf folds and the lid turns on its hinge.
+
+## Hammer felt
+
+**Hammer felt** changes the hardness of the hammers and the brightness of the sound. Turn it to the left for a softer, darker sound. Turn it to the right for a brighter sound. The app starts with **Balanced**.

@@ -50,6 +50,7 @@ unsafe extern "C" {
     fn CGContextBeginPath(c: Ctx);
     fn CGContextMoveToPoint(c: Ctx, x: f64, y: f64);
     fn CGContextAddLineToPoint(c: Ctx, x: f64, y: f64);
+    fn CGContextClip(c: Ctx);
     fn CGContextClosePath(c: Ctx);
     fn CGContextFillPath(c: Ctx);
     fn CGContextStrokePath(c: Ctx);
@@ -111,6 +112,11 @@ impl Image {
             png,
             cache: RefCell::new(None),
         }
+    }
+
+    /// Give back the memory of an image that is no longer shown.
+    pub fn forget(&self) {
+        self.cache.take();
     }
 }
 
@@ -222,6 +228,30 @@ impl Canvas {
             CGContextRestoreGState(self.ctx);
         }
     }
+    /// The Windows canvas decodes in the background here. Image I/O is
+    /// quick enough to do so at the first draw.
+    pub fn preload(&self, _: &Image, _: [f64; 4]) -> bool {
+        true
+    }
+    /// Decode for the given frame without drawing, so that `patch` can use
+    /// the image. False if it cannot be decoded.
+    pub fn load(&self, image: &Image, [x, y, w, h]: [f64; 4]) -> bool {
+        // SAFETY: Convert with the same live CTM, including the backing scale.
+        let Rect(_, _, dw, dh) =
+            unsafe { CGContextConvertRectToDeviceSpace(self.ctx, Rect(x, y, w, h)) };
+        let (width, height) = (dw.round() as usize, dh.round() as usize);
+        let mut cache = image.cache.borrow_mut();
+        if width > 0
+            && height > 0
+            && cache
+                .as_ref()
+                .is_none_or(|&(cw, ch, _)| !self.resizing && (cw, ch) != (width, height))
+        {
+            *cache = Bitmap::decode(image.png)
+                .map(|source| (width, height, source.downsample(width, height)));
+        }
+        cache.is_some()
+    }
     /// Draw once per device pixel, returning the same pixel-aligned bounds
     /// for the wire and key overlays. The piano has no rotation or shear.
     pub fn image(&self, image: &Image, [x, y, w, h]: [f64; 4]) -> Option<[f64; 4]> {
@@ -316,6 +346,47 @@ impl Canvas {
         unsafe {
             CGContextClosePath(self.ctx);
             CGContextFillPath(self.ctx);
+        }
+    }
+    /// A translucent polygon.
+    pub fn wash(&self, p: &[Point], color: u32, alpha: f64) {
+        self.path(p);
+        let [r, g, b] = rgb(color);
+        // SAFETY: complete and consume this context's current path.
+        unsafe {
+            CGContextSetRGBFillColor(self.ctx, r, g, b, alpha);
+            CGContextClosePath(self.ctx);
+            CGContextFillPath(self.ctx);
+        }
+    }
+    /// Redraw part of an image that `image` placed in `frame`, displaced by
+    /// `motion` and cut to `shape`. Transparent pixels show `under`.
+    pub fn patch(
+        &self,
+        image: &Image,
+        [x, y, w, h]: [f64; 4],
+        shape: &[Point],
+        motion: [f64; 6],
+        under: u32,
+    ) {
+        let cache = image.cache.borrow();
+        let Some((_, _, bitmap)) = cache.as_ref() else {
+            return;
+        };
+        self.poly(shape, under);
+        // SAFETY: balanced state operations on the borrowed context. The
+        // cached image is live for this synchronous draw.
+        unsafe {
+            CGContextSaveGState(self.ctx);
+            self.path(shape);
+            CGContextClosePath(self.ctx);
+            CGContextClip(self.ctx);
+            let [a, b, c, d, u, v] = motion;
+            CGContextConcatCTM(self.ctx, Transform(a, b, c, d, u, v));
+            CGContextConcatCTM(self.ctx, Transform(1., 0., 0., -1., x, y + h));
+            CGContextSetInterpolationQuality(self.ctx, 2);
+            CGContextDrawImage(self.ctx, Rect(0., 0., w, h), bitmap.0);
+            CGContextRestoreGState(self.ctx);
         }
     }
     pub fn line(&self, p: &[Point], width: f64, color: u32) {

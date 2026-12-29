@@ -27,6 +27,14 @@ pub enum Event<'a> {
     Quit,
 }
 
+pub const MIDI_OFFLINE: &str = "CoreMIDI offline";
+pub const OPEN_MIDI: &str = "Open MIDI · ⌘O";
+
+/// The interface names keys as printed on a US keyboard.
+pub fn legend(us: &str) -> String {
+    us.into()
+}
+
 type Handler = Box<dyn FnMut(Event)>;
 thread_local! {
     static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };

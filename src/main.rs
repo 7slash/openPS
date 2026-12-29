@@ -1,7 +1,13 @@
-#[cfg(target_os = "macos")]
+// A double-clicked piano shouldn't open a console window. The offline
+// commands borrow the console they were started from instead.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(target_arch = "x86_64")]
+mod fpu;
+#[cfg(any(target_os = "macos", windows))]
+mod host;
+#[cfg(any(target_os = "macos", windows))]
 mod input;
-#[cfg(target_os = "macos")]
-mod mac;
 mod offline;
 mod wave;
 
@@ -20,7 +26,26 @@ fn render_levels(
     args.next().is_none().then_some((room, lid))
 }
 
-fn main() -> Result<(), String> {
+fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    host::attach_console();
+    #[cfg(target_arch = "x86_64")]
+    fpu::flush_subnormals();
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            // Only the desktop app has no console to print to.
+            #[cfg(windows)]
+            if std::env::args_os().len() == 1 {
+                host::alert(&e);
+            }
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let flag = args.next();
     if flag.as_deref() == Some("--render".as_ref()) {
@@ -45,21 +70,21 @@ fn main() -> Result<(), String> {
     let preview = flag.as_deref() == Some("--preview".as_ref());
     if flag.is_some() && !preview {
         println!(
-            "openps                               Play the piano (macOS)\n\
+            "openps                               Play the piano (macOS, Windows)\n\
              openps --render FILE                 Write a stereo demo WAV\n\
              openps --singles FILE [ROOM [LID]]   Write isolated keys at the bench\n\
              openps --study FILE [ROOM [LID]]     Write the listening study WAV\n\
              openps --concert FILE [ROOM [LID]]   Write December Light to WAV\n\
-             openps --preview                     Save an offscreen PNG (macOS)\n\n\
+             openps --preview                     Save an offscreen PNG (macOS, Windows)\n\n\
              ROOM and LID are percentages from 0 to 100. LID defaults to 100 (fully open)."
         );
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
-    return mac::run(preview);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", windows))]
+    return host::run(preview);
+    #[cfg(not(any(target_os = "macos", windows)))]
     Err(
-        "The desktop host requires macOS. Try --render demo.wav for the portable physical model."
+        "The desktop host requires macOS or Windows. Try --render demo.wav for the portable physical model."
             .into(),
     )
 }

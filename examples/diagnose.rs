@@ -560,6 +560,7 @@ fn dry_player() -> Piano {
         lid: 1.,
         felt: 1.,
         volume: 0.76,
+        ..Settings::default()
     });
     piano
 }

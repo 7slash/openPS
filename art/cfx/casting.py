@@ -156,6 +156,7 @@ def end_wall():
     mesh('Treble wall',v,[f[::-1] for f in faces],'plate','Bearing piers',3.2)
 end_wall()
 arch_stay()
-for n in ('stringwork',):
+action_view=os.getenv('MOTION')=='action' or os.getenv('VIEW')=='action'
+for n in (*(('squeeze',) if action_view else ()),'stringwork'):
     f=src/(n+'.py')
     exec(compile(f.read_text(),str(f),'exec'))
