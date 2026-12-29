@@ -20,6 +20,10 @@ struct Scale {
     count: usize,
     hammer_g: f32,
     speed_ratio: f32,
+    ease: f32,
+    upper_loss: f32,
+    end_loss: f32,
+    knock: f32,
     fibre_stiffness: f32,
     patch_ratio: f32,
     short: f32,
@@ -37,6 +41,7 @@ struct Scale {
 }
 
 fn curve(note: u8, knots: &[(u8, f32)]) -> f32 {
+    let note = note.max(knots[0].0);
     for pair in knots.windows(2) {
         let [(lo, a), (hi, b)] = [pair[0], pair[1]];
         if note <= hi {
@@ -56,8 +61,9 @@ impl Scale {
         // Carry more head mass and a more yielding crown through the
         // singing register. Keep the light tenor hammers and taper back
         // to the short contact needed at the top of the scale.
-        let singing =
-            ((note as f32 - 60.) / 7.).clamp(0., 1.) * ((84. - note as f32) / 8.).clamp(0., 1.);
+        let singing = 0.5
+            * ((note as f32 - 60.) / 7.).clamp(0., 1.)
+            * ((84. - note as f32) / 8.).clamp(0., 1.);
         let mass_ratio = 1. - 0.19 * middle + 0.115 * singing;
         // Regulate the speed above the softest blow. Leave the bass
         // alone, lift the melody slightly and give the short hammers
@@ -66,6 +72,9 @@ impl Scale {
             ((note as f32 - 52.) / 8.).clamp(0., 1.) * ((77. - note as f32) / 8.).clamp(0., 1.);
         let high = ((note as f32 - 77.) / 16.).clamp(0., 1.);
         let short = ((note as f32 - 88.) / 15.).clamp(0., 1.);
+        // The shortest hammers are dense already. Hardening them further
+        // only upsets the balance between their attack and ring.
+        let firm = ((84. - note as f32) / 10.).clamp(0., 1.);
         // The rapid surface response is strongest in the plain wire
         // scale. Fade into the much stiffer, shallower treble hammers.
         let fibre =
@@ -159,13 +168,40 @@ impl Scale {
             },
             upper_weight: ((note as f32 - 39.) / 21.).clamp(0., 1.),
             touch: [0.10 * melody - 0.40 * high, -0.07 * high],
+            // Even out the level towards the top, where the shortest wires
+            // would otherwise stand out as shrill.
+            ease: curve(note, &[(72, 1.), (88, 1.18), (96, 0.95), (108, 0.75)]),
+            // Loss of the upper partials of plain wires, in 1/s per hertz
+            // above the fundamental. Fitted to recorded decays.
+            upper_loss: curve(
+                note,
+                &[
+                    (41, 0.00008),
+                    (55, 0.00012),
+                    (60, 0.00020),
+                    (67, 0.00055),
+                    (76, 0.00054),
+                    (82, 0.0008),
+                    (92, 0.0024),
+                    (108, 0.0075),
+                ],
+            ),
+            // The short treble wires lose their energy at the capo and the
+            // pins, in 1/s. Without it the top two octaves whistle on long
+            // after a real string has fallen silent.
+            end_loss: curve(note, &[(76, 0.05), (84, 1.4), (96, 2.4), (108, 5.)]),
+            // Share of the blow that the action sends into the case and
+            // the soundboard. On the short treble wires this wooden knock
+            // is almost as loud as the note itself for a moment.
+            knock: curve(note, &[(40, 1.), (70, 1.6), (108, 2.)]),
             speed_ratio: mass_ratio.sqrt().recip(),
             // Relaxation stiffness in N/mm. The low-rate limit of this
             // branch is approximately 5.4 N s/m at full contact area.
             fibre_stiffness: 5.4 * fibre * (1. - 0.53 * singing) * fibre_rate() / (1000. * DT),
             // The width of the felt footprint falls more slowly than
             // head mass at the top. Average over more of the short wire.
-            patch_ratio: 1. + 0.12 * middle + 0.65 * short,
+            // A firm crown also stays narrower than soft felt.
+            patch_ratio: (1. - 0.4 * firm) * (1. + 0.12 * middle + 0.65 * short),
             short,
             hammer_g: mass_ratio
                 * curve(
@@ -271,11 +307,35 @@ impl Scale {
         // Ease the initial compression and the rapid fibre response
         // together. Leave the deeper backing available to a hard blow.
         let stiffness_ratio = (1. + 0.08 * middle) * (1. - 0.62 * singing);
-        scale.inner_stiffness *= 1. - 0.72 * middle;
+        // Dense, hard-pressed heads for a brilliant voice. They leave the
+        // wire sooner and keep the partials that a softer crown would mute.
+        // Fitted to the partials of single recorded notes of a concert
+        // grand. See "Calibration against a real grand" in docs/model.md.
+        let brilliance = (1. + 0.7 * firm)
+            * curve(
+                note,
+                &[
+                    (21, 0.50),
+                    (40, 1.82),
+                    (52, 2.59),
+                    (64, 4.48),
+                    (76, 3.32),
+                    (88, 1.),
+                    (108, 1.),
+                ],
+            );
+        let stiffness_ratio = brilliance * stiffness_ratio;
+        // The loose outer felt hardens less, so a soft blow stays mellow
+        // and an accent opens up.
+        let nap = brilliance.powf(0.2);
+        scale.surface *= nap;
+        // The long bass wires want a deep, forgiving core under a hard blow.
+        let deep = (-1.3 * ((52. - note as f32) / 12.).clamp(0., 1.)).exp();
+        scale.inner_stiffness *= brilliance * deep * (1. - 0.72 * middle);
         let outer = 0.20 * middle;
         let body = 0.70 * middle;
         let remaining = 1. - outer - body;
-        scale.quadratic = stiffness_ratio * outer * x * reference;
+        scale.quadratic = stiffness_ratio * nap / brilliance * outer * x * reference;
         scale.cubic = stiffness_ratio * (remaining * cubic + body * reference);
         scale.quartic = stiffness_ratio * remaining * quartic;
         scale.strike *= 1. + 0.08 * middle;
@@ -300,53 +360,30 @@ impl Scale {
         let bending = YOUNG * PI * (self.core_mm * 0.001).powi(4) / 64.;
         PI * PI * bending / (self.tension * self.length.powi(2))
     }
-
-    // Cents above the harmonic multiple of the fundamental.
-    fn excess(&self, k: f32) -> f32 {
-        let b = self.inharmonicity();
-        600. * ((1. + b * k * k) / (1. + b)).log2()
-    }
 }
 
 const YOUNG: f32 = 2.0e11;
 
-fn octave_width(note: u8, lower: &Scale, upper: &Scale) -> f32 {
-    // Match partial 2k of the lower note to partial k of the upper.
-    // Move smoothly between 6:3 (bass), 4:2 (middle) and 2:1 (treble).
-    let width = |k| lower.excess(2. * k) - upper.excess(k);
-    let bass = ((57. - note as f32) / 14.).clamp(0., 1.);
-    let treble = ((note as f32 - 57.) / 12.).clamp(0., 1.);
-    width(2.) * (1. - bass - treble) + width(3.) * bass + width(1.) * treble
+// Equal temperament around A4 from the middle up. A stretched scale would
+// follow the inharmonic partials, but its top octaves sound sharp next to
+// recordings and electronic instruments. In the bass the ear takes the pitch
+// from partials far above the fundamental, which stiffness raises. Lower the
+// fundamentals just enough to bring these partials in tune with the middle.
+// In cents.
+fn stretch(note: u8) -> f32 {
+    let x = |lo: f32, hi: f32| ((hi - note as f32) / (hi - lo)).clamp(0., 1.);
+    -2. * x(40., 62.) - 1.5 * x(30., 40.) - 5.5 * x(21., 30.)
 }
 
-pub(super) fn keyboard() -> Vec<Course> {
+pub(super) fn keyboard(a4: f32) -> Vec<Course> {
     use crate::{HIGH, LOW};
-    let mut scales: Vec<_> = (LOW..=HIGH).map(Scale::new).collect();
-    // Stretch slightly changes the tension, which changes the stretch.
-    // Iterate from the same temperament until both agree.
-    let equal: Vec<_> = scales.iter().map(|s| s.hz).collect();
-    for _ in 0..5 {
-        let width = |i: usize| octave_width(LOW + i as u8, &scales[i], &scales[i + 12]);
-        let mut cents = [0.; (HIGH - LOW + 1) as usize];
-        let a4 = (69 - LOW) as usize;
-        // Temper A3..A4 evenly within its stretched octave, keeping A4 at 440.
-        for step in 1..12 {
-            cents[a4 - step] = -width(a4 - 12) * step as f32 / 12.;
-        }
-        for i in (0..=a4 - 12).rev() {
-            cents[i] = cents[i + 12] - width(i);
-        }
-        for i in a4 + 1..scales.len() {
-            cents[i] = cents[i - 12] + width(i - 12);
-        }
-        for ((scale, shift), hz) in scales.iter_mut().zip(cents).zip(&equal) {
-            scale.hz = hz * (shift / 1200.).exp2();
-            scale.retension();
-        }
-    }
     (LOW..=HIGH)
-        .zip(scales)
-        .map(|(n, s)| Course::new(n, s))
+        .map(|note| {
+            let mut scale = Scale::new(note);
+            scale.hz = a4 * ((note as f32 - 69. + 0.01 * stretch(note)) / 12.).exp2();
+            scale.retension();
+            Course::new(note, scale)
+        })
         .collect()
 }
 
@@ -482,16 +519,16 @@ impl Wire {
             // fraction EI k² / (T + EI k²), with an estimated loss angle.
             // Count only the increase above mode one. The two ends also
             // shed energy through the explicitly coupled supports.
-            let baseline = 0.15 + 0.00021 * hz + 0.00012 * freq + 5.0e-8 * hz * hz;
+            let calm = if scale.wound { 0.12 } else { 0.15 };
+            let baseline = scale.end_loss + calm + 0.00021 * hz + 0.00012 * freq + 5.0e-8 * hz * hz;
             let bend = b * n * n / (1. + b * n * n);
             let extra = if scale.wound {
-                0.135
-                    * (8.5e-7 * (freq * freq - hz * hz)
-                        + 0.012 * (n - 1.).powf(1.21)
-                        + 0.00084 * (freq - hz))
+                0.10 * (8.5e-7 * (freq * freq - hz * hz)
+                    + 0.012 * (n - 1.).powf(1.21)
+                    + 0.00084 * (freq - hz))
             } else {
                 PI * freq * 0.0016 * (bend - fundamental_bend)
-                    + 0.00014 * (freq - hz)
+                    + scale.upper_loss * (freq - hz)
                     + 0.00288 * (n - 1.).powf(1.21)
             };
             let loss = (baseline + extra) * (1. + 0.12 * seat);
@@ -1213,7 +1250,17 @@ impl Course {
     fn new(note: u8, scale: Scale) -> Self {
         let spread = curve(
             note,
-            &[(21, 0.21), (51, 0.48), (69, 0.51), (93, 0.48), (108, 0.32)],
+            // Close unisons keep the bass and the middle calm. The top notes
+            // need a wider spread for their shimmer.
+            &[
+                (21, 0.147),
+                (51, 0.336),
+                (69, 0.357),
+                (79, 0.348),
+                (88, 0.486),
+                (93, 0.48),
+                (108, 0.32),
+            ],
         ) * (1. + 0.13 * (note as f32 * 4.1).sin());
         // Stagger beat rates so high notes do not all cancel at once.
         // The bias moves the middle wire while preserving the mean pitch
@@ -1266,6 +1313,10 @@ impl Course {
                 (108, 0.16),
             ],
         );
+        // Panel resonances pull the partials of a strongly coupled string
+        // apart, each by a different amount. A firmer grip on the bass
+        // bridge keeps a low note's partials in one pitch.
+        let leverage = leverage * (1. - 0.17 * ((52. - note as f32) / 12.).clamp(0., 1.));
         // In the wound section, estimate up to two independent bearing
         // areas across the bridge cap. A third wire still loads the cap,
         // but shares its footprint. Refer only that fraction of mobility
@@ -1291,12 +1342,14 @@ impl Course {
         // this local loss again as the pins approach the rim.
         let end =
             ((note as f32 - 96.) / 5.).clamp(0., 1.) * ((110. - note as f32) / 5.).clamp(0., 1.);
+        // Firm bass pins hold the energy in the long wires.
+        let sustain = 1. - 0.38 * ((60. - note as f32) / 20.).clamp(0., 1.);
         let pins = Bearing {
             rate,
             flex: compliance * rate / DT,
             mobility: 0.000_165 * cap
                 + 0.000_035 * end
-                + (1. - 0.18 * middle) * 0.92 / bearing_areas
+                + (1. - 0.18 * middle) * sustain * 0.92 / bearing_areas
                     * curve(
                         note,
                         &[
@@ -1347,7 +1400,7 @@ impl Course {
                     .map(|offset| {
                         [
                             Duplex::new(note, &scale, group + offset, false),
-                            Duplex::new(note, &scale, -0.05 * group + 1.35 * offset, true),
+                            Duplex::new(note, &scale, 0.08 * group + 1.35 * offset, true),
                         ]
                     })
                     .into()
@@ -1399,7 +1452,7 @@ impl Course {
         // At low effort a lighter head reaches the same kinetic energy
         // at a higher speed. At full effort the action limits travel speed.
         let ratio = 1. + (self.scale.speed_ratio - 1.) * (1. - u * u);
-        self.action.launch(speed * ratio, soft);
+        self.action.launch(speed * ratio * self.scale.ease, soft);
         // Estimate the transfer from the shank through the action
         // mounts near the treble cheek. Harder blows compress the
         // mounting felt more. Use incident speed before rebound.
@@ -1420,6 +1473,64 @@ impl Course {
 
     pub fn settle_damper(&mut self, pedal: f32) {
         self.damper.settle(pedal);
+    }
+
+    /// Continue the motion of another set of wires on this key.
+    pub fn inherit(&mut self, old: &mut Self) {
+        for (wire, old) in self.wires.iter_mut().zip(&old.wires) {
+            // The two planes of motion can hold a different number of
+            // partials below the acoustic limit at the new pitch.
+            let (vertical, lateral) = wire.modes.split_at_mut(wire.vertical_groups);
+            let (from, sideways) = old.modes.split_at(old.vertical_groups);
+            let pairs = vertical.iter_mut().zip(from);
+            for (m, old) in pairs.chain(lateral.iter_mut().zip(sideways)) {
+                for j in 0..4 {
+                    // A lane above the limit no longer moves.
+                    if m.inverse_omega[j] != 0. {
+                        m.q[j] = old.q[j];
+                        m.v[j] = old.v[j];
+                    }
+                }
+            }
+        }
+        for (end, old) in self
+            .duplex
+            .iter_mut()
+            .flatten()
+            .zip(old.duplex.iter().flatten())
+        {
+            end.q = old.q;
+            end.v = old.v;
+        }
+        for (bearing, old) in [(&mut self.pins, &old.pins), (&mut self.capo, &old.capo)] {
+            bearing.force = old.force;
+            bearing.relaxed = old.relaxed;
+        }
+        std::mem::swap(&mut self.action, &mut old.action);
+        std::mem::swap(&mut self.key, &mut old.key);
+        std::mem::swap(&mut self.damper, &mut old.damper);
+        self.held = old.held;
+        self.captured = old.captured;
+        self.full = old.full;
+        self.quiet_steps = old.quiet_steps;
+        self.seated_steps = old.seated_steps;
+    }
+
+    /// Visible travel of the key, the damper head and the hammer, each from
+    /// 0 at rest to 1. The top keys have no damper.
+    pub fn motion(&self) -> [f32; 3] {
+        // A sleeping action carries no position of its own.
+        let hammer = if self.full {
+            (self.action.hammer_x / 0.046 + 1.).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let damper = if self.undamped {
+            0.
+        } else {
+            self.damper.travel()
+        };
+        [(self.action.key_x / 0.01).clamp(0., 1.), damper, hammer]
     }
 
     pub fn clear(&mut self) {
@@ -1704,7 +1815,7 @@ impl Course {
         // The case also receives some of the slower shank motion.
         // Leave the front stop and returning key on their own path.
         let shank = 0.013 * a.shank + 0.039 * flex;
-        loads.action = 0.58 * (stop + (1. + 4.6 * a.mount) * shank);
+        loads.action = self.scale.knock * 0.58 * (stop + (1. + 4.6 * a.mount) * shank);
         loads
     }
 }
@@ -1765,7 +1876,7 @@ mod action_tests {
 
     #[test]
     fn the_flange_attenuates_the_shank_pulse_at_the_rail() {
-        let mut keys = keyboard();
+        let mut keys = keyboard(440.);
         for (note, velocity) in [(36, 90), (60, 48), (64, 82), (72, 112), (83, 92)] {
             let key = &mut keys[(note - LOW) as usize];
             key.press(velocity, false);
@@ -1784,7 +1895,7 @@ mod action_tests {
 
     #[test]
     fn surface_fibres_resist_loading_then_relax_at_fixed_depth() {
-        let mut keys = keyboard();
+        let mut keys = keyboard(440.);
         let key = &mut keys[(72 - LOW) as usize];
         let mut face = Felt {
             fibre: key.scale.fibre_stiffness / 3.,
@@ -1820,7 +1931,7 @@ mod action_tests {
 
     #[test]
     fn felt_contact_shortens_with_touch_and_register() {
-        let mut keys = keyboard();
+        let mut keys = keyboard(440.);
         let mut contact_ms = |note: u8, velocity| {
             let key = &mut keys[(note - LOW) as usize];
             key.clear();
@@ -1846,7 +1957,7 @@ mod action_tests {
 
     #[test]
     fn underfelt_recovers_more_slowly_and_resets_with_the_action() {
-        let mut keys = keyboard();
+        let mut keys = keyboard(440.);
         let key = &mut keys[(69 - LOW) as usize];
         key.press(95, false);
         for _ in 0..1200 {
@@ -1868,7 +1979,7 @@ mod action_tests {
 
     #[test]
     fn a_hard_blow_widens_the_patch_and_changes_its_effective_mass() {
-        let mut keys = keyboard();
+        let mut keys = keyboard(440.);
         let key = &mut keys[(69 - LOW) as usize];
         let [soft, hard] = [35, 120].map(|velocity| {
             key.clear();
@@ -1889,7 +2000,7 @@ mod action_tests {
 
     #[test]
     fn partial_return_rearms_the_jack_and_preserves_shank_motion() {
-        let mut keys = keyboard();
+        let mut keys = keyboard(440.);
         let key = &mut keys[(69 - LOW) as usize];
         key.press(120, false);
         let initial = key.action.travel;
@@ -1922,7 +2033,7 @@ mod tests {
 
     #[test]
     fn pedal_lifts_preserve_prior_damping_but_a_new_strike_resets_it() {
-        let mut keys = super::keyboard();
+        let mut keys = super::keyboard(440.);
         let key = &mut keys[(60 - LOW) as usize];
         key.press(86, false);
         key.release(64);
@@ -1948,7 +2059,7 @@ mod tests {
 
     #[test]
     fn tension_follows_energy_and_returns_to_nominal_pitch() {
-        let mut keys = super::keyboard();
+        let mut keys = super::keyboard(440.);
         let wire = &mut keys[7].wires[0];
         let nominal = wire.modes[0].sin;
         wire.modes[0].v[0] = 1.;
@@ -1967,7 +2078,7 @@ mod tests {
         // Isolate the action and strings from all external work at the
         // bridge. Include the actual potential energy as the hammer
         // rebounds to the moving lever or the 15 mm backcheck.
-        for mut course in super::keyboard() {
+        for mut course in super::keyboard(440.) {
             course.pins = super::Bearing::default();
             course.capo = super::Bearing::default();
             for (velocity, felt) in [(20, 0.21), (80, 1.), (127, 2.4)] {
@@ -2015,7 +2126,7 @@ mod tests {
 
     #[test]
     fn sideways_flexure_separates_partials_without_detuning_the_unison() {
-        let keys = super::keyboard();
+        let keys = super::keyboard(440.);
         for key in keys {
             for wire in key.wires {
                 let vertical = &wire.modes[0];
@@ -2038,7 +2149,7 @@ mod tests {
 
     #[test]
     fn scale_and_end_reactions_are_consistent() {
-        let keys = super::keyboard();
+        let keys = super::keyboard(440.);
         assert_eq!(keys.iter().map(|c| c.wires.len()).sum::<usize>(), 243);
         for c in &keys {
             let scale = &c.scale;
@@ -2062,7 +2173,7 @@ mod tests {
 
     #[test]
     fn short_segments_respond_to_their_own_end_even_with_the_damper_down() {
-        let mut keys = super::keyboard();
+        let mut keys = super::keyboard(440.);
         let key = &mut keys[(79 - LOW) as usize];
         assert_eq!(key.duplex.len(), 3);
         for side in 0..2 {
@@ -2084,7 +2195,7 @@ mod tests {
 
     #[test]
     fn bridge_pins_release_their_stored_displacement_after_unloading() {
-        let mut keys = super::keyboard();
+        let mut keys = super::keyboard(440.);
         let key = &mut keys[(69 - LOW) as usize];
         let pin = &mut key.pins;
         pin.force = 1.;
@@ -2106,7 +2217,7 @@ mod tests {
 
     #[test]
     fn a_flexible_front_bearing_transfers_a_blow_to_the_short_segments() {
-        let mut keys = super::keyboard();
+        let mut keys = super::keyboard(440.);
         let key = &mut keys[(79 - LOW) as usize];
         let [flexible, rigid] = [key.capo.flex, 0.].map(|flex| {
             key.clear();
@@ -2125,7 +2236,7 @@ mod tests {
     fn axial_force_includes_pairs_across_modal_groups() {
         // Put the two slopes on opposite sides of a four-lane boundary.
         // The difference term then excites exactly the selected mode.
-        let mut keys = super::keyboard();
+        let mut keys = super::keyboard(440.);
         let wire = &mut keys[0].wires[0];
         assert_eq!(wire.longitudinal.len(), 4);
         for distance in 1..=4 {
@@ -2151,7 +2262,7 @@ mod tests {
 
     #[test]
     fn adjacent_partials_excite_the_first_axial_mode() {
-        let mut keys = super::keyboard();
+        let mut keys = super::keyboard(440.);
         let wire = &mut keys[0].wires[0];
         wire.modes[0].q[0] = 1.;
         wire.extension_force();
@@ -2167,23 +2278,52 @@ mod tests {
     }
 
     #[test]
-    fn octaves_follow_the_partial_pairs_and_reference_pitch() {
-        let keys = super::keyboard();
-        let scale = |note: u8| &keys[(note - LOW) as usize].scale;
-        assert_eq!(scale(69).hz, 440.);
-        for (note, k) in [(21, 3.), (36, 3.), (57, 2.), (69, 1.), (84, 1.), (96, 1.)] {
-            let partial = |n, k: f32| {
-                let s = scale(n);
-                let b = s.inharmonicity();
-                s.hz * k * ((1. + b * k * k) / (1. + b)).sqrt()
-            };
-            let ratio = partial(note, 2. * k) / partial(note + 12, k);
-            assert!((1200. * ratio.log2()).abs() < 0.002, "note {note}");
+    fn the_scale_follows_equal_temperament_and_lowers_the_bass_slightly() {
+        for a4 in [415., 440., 466.] {
+            let keys = super::keyboard(a4);
+            for (note, key) in (LOW..).zip(&keys) {
+                let hz = a4 * ((note as f32 - 69.) / 12.).exp2();
+                let cents = 1200. * (key.scale.hz / hz).log2();
+                if note >= 62 {
+                    assert!(cents.abs() < 0.01);
+                } else {
+                    assert!((-9.01..0.).contains(&cents), "{note}: {cents}");
+                }
+            }
         }
-        for keys in keys.windows(2) {
-            let semitone = 1200. * (keys[1].scale.hz / keys[0].scale.hz).log2();
-            assert!((99.0..103.0).contains(&semitone), "{semitone}");
-        }
+    }
+
+    #[test]
+    fn retuning_glides_a_ringing_string_and_keeps_the_key_down() {
+        let mut piano = Piano::new();
+        piano.note_on(57, 90);
+        let mut before = vec![[0.; 2]; RATE / 2];
+        piano.render(&mut before);
+        let mut strings = crate::Strings::tuned(466.);
+        piano.restring(&mut strings);
+        assert!(piano.courses[(57 - LOW) as usize].held);
+        let mut after = vec![[0.; 2]; RATE / 2];
+        piano.render(&mut after);
+        let step = |x: &[[f32; 2]]| {
+            x.windows(2)
+                .map(|w| (w[1][0] - w[0][0]).abs())
+                .fold(0., f32::max)
+        };
+        // Neither a click nor a gap at the transition.
+        assert!(step(&after[..200]) < 2. * step(&before[RATE / 4..]));
+        let power = |x: &[[f32; 2]]| x.iter().map(|s| s[0] * s[0]).sum::<f32>();
+        let ratio = power(&after[..RATE / 10]) / power(&before[RATE * 4 / 10..]);
+        assert!((0.3..1.5).contains(&ratio), "{ratio}");
+        let tone = |hz: f32| {
+            let (mut re, mut im) = (0., 0.);
+            for (i, s) in after.iter().enumerate() {
+                let (b, a) = (std::f32::consts::TAU * hz * i as f32 * crate::DT).sin_cos();
+                re += s[0] * a;
+                im += s[0] * b;
+            }
+            re * re + im * im
+        };
+        assert!(tone(233.) > 10. * tone(220.));
     }
 
     #[test]

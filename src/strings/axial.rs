@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn only_products_present_in_the_slope_projection_are_coupled() {
         let mut count = 0;
-        for key in crate::strings::keyboard() {
+        for key in crate::strings::keyboard(440.) {
             for wire in &key.wires {
                 for (k, mode) in wire.longitudinal.iter().enumerate() {
                     if let Some(pair) = &mode.pair {

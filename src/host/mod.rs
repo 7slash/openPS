@@ -1,24 +1,90 @@
-//! macOS is the first host. The library has no platform or UI imports.
+//! The desktop host. Everything here is shared between macOS and Windows.
+//! Only these four modules talk to the system, and both platforms expose
+//! the same functions from them. The library has no platform or UI imports.
+#[cfg_attr(target_os = "macos", path = "../mac/audio.rs")]
+#[cfg_attr(windows, path = "../win/audio.rs")]
 mod audio;
+#[cfg_attr(target_os = "macos", path = "../mac/canvas.rs")]
+#[cfg_attr(windows, path = "../win/canvas.rs")]
 mod canvas;
-mod grand;
+#[cfg_attr(target_os = "macos", path = "../mac/midi.rs")]
+#[cfg_attr(windows, path = "../win/midi.rs")]
 mod midi;
-mod player;
-mod recording;
-mod ui;
+#[cfg_attr(target_os = "macos", path = "../mac/window.rs")]
+#[cfg_attr(windows, path = "../win/window.rs")]
 mod window;
 
+mod grand;
+mod player;
+mod recording;
+mod slot;
+mod ui;
+
 use crate::input;
-use openps::{Piano, Position, Settings};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+#[cfg(windows)]
+pub use window::{alert, attach_console};
+
+use openps::{Piano, Position, Settings, Strings};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 static CONTROLS: AtomicU64 = AtomicU64::new(0);
+// Place of the free listener, across in the high and along in the low half.
+static SPOT: AtomicU32 = AtomicU32::new(0);
 static PEAK: AtomicU32 = AtomicU32::new(0);
+// Travel of the key, damper and hammer in one byte each, for the view.
+static MOTION: [AtomicU32; 88] = [const { AtomicU32::new(0) }; 88];
+// A blow lasts a few milliseconds. Keep its height until the view saw it.
+static BLOWS: [AtomicU8; 88] = [const { AtomicU8::new(0) }; 88];
+
+/// Travel of one key, its damper head and its hammer, each 0..=1.
+fn motion(index: usize) -> [f64; 3] {
+    let [key, damper, hammer, _] = MOTION[index].load(Relaxed).to_le_bytes();
+    let hammer = hammer.max(BLOWS[index].swap(0, Relaxed));
+    [key, damper, hammer].map(|x| f64::from(x) / 255.)
+}
+
+/// Retuned strings on their way to the audio thread, and the old ones back.
+/// Neither side ever waits, and only the UI allocates or frees.
+struct Tuner {
+    pending: slot::Slot<Strings>,
+    retired: slot::Slot<Strings>,
+}
+
+impl Tuner {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            pending: slot::Slot::new(),
+            retired: slot::Slot::new(),
+        })
+    }
+
+    fn request(&self, a4: f32) {
+        self.pending.swap(Some(Box::new(Strings::tuned(a4))));
+        self.collect();
+    }
+
+    /// Call regularly from the UI. The next set waits for the empty slot.
+    fn collect(&self) {
+        self.retired.swap(None);
+    }
+
+    fn apply(&self, piano: &mut Piano) {
+        if self.retired.empty()
+            && let Some(mut strings) = self.pending.swap(None)
+        {
+            piano.restring(&mut strings);
+            self.retired.swap(Some(strings));
+        }
+    }
+}
 
 fn play_settings() -> Settings {
     Settings {
         position: Position::Player,
-        felt: 1.,
+        felt: 0.5,
+        // A touch of the recital room, as in a recording.
+        room: 0.22,
         ..Settings::default()
     }
 }
@@ -30,6 +96,7 @@ fn pack(s: Settings) -> u64 {
         Position::Player => 0,
         Position::Strings => 1,
         Position::Hall => 2,
+        Position::Free => 3,
     };
     for f in [s.lid, s.felt, s.room, s.volume] {
         packed = (packed << 14) | (f * 10_000.).round() as u64;
@@ -44,16 +111,33 @@ fn unpack(packed: u64) -> Settings {
         position: match packed >> 56 {
             1 => Position::Strings,
             2 => Position::Hall,
+            3 => Position::Free,
             _ => Position::Player,
         },
         lid,
         felt,
         room,
         volume,
+        ..Settings::default()
     }
 }
 
+/// Whole millimetres from the limits of the room fit into 16 bits each.
+fn pack_spot(spot: [f32; 2]) -> u32 {
+    let [x, y] = [0, 1].map(|i| {
+        let [low, high] = openps::ROOM[i];
+        ((spot[i].clamp(low, high) - low) * 1000.).round() as u32
+    });
+    x << 16 | y
+}
+
+fn unpack_spot(packed: u32) -> [f32; 2] {
+    let at = |i: usize, mm: u32| openps::ROOM[i][0] + mm as f32 / 1000.;
+    [at(0, packed >> 16), at(1, packed & 0xffff)]
+}
+
 fn set(s: Settings) {
+    SPOT.store(pack_spot(s.spot), Relaxed);
     CONTROLS.store(pack(s), Relaxed);
 }
 
@@ -63,7 +147,10 @@ fn render(
     tap: &mut recording::Tap,
     buffer: &mut [[f32; 2]],
 ) {
-    piano.configure(unpack(CONTROLS.load(Relaxed)));
+    piano.configure(Settings {
+        spot: unpack_spot(SPOT.load(Relaxed)),
+        ..unpack(CONTROLS.load(Relaxed))
+    });
     let (now, frames_per_tick) = audio::host_clock();
     player.begin(piano);
     input::render(piano, buffer, now, frames_per_tick, |p, out| {
@@ -74,6 +161,11 @@ fn render(
         .iter()
         .fold(0_f32, |a, [l, r]| a.max(l.abs()).max(r.abs()));
     PEAK.fetch_max(peak.to_bits(), Relaxed);
+    for ((shared, blow), travel) in MOTION.iter().zip(&BLOWS).zip(piano.motion()) {
+        let [key, damper, hammer] = travel.map(|x| (x * 255.).round() as u8);
+        shared.store(u32::from_le_bytes([key, damper, hammer, 0]), Relaxed);
+        blow.fetch_max(hammer, Relaxed);
+    }
 }
 
 pub fn run(preview: bool) -> Result<(), String> {
@@ -87,7 +179,12 @@ pub fn run(preview: bool) -> Result<(), String> {
     }
     ui.load_curve();
     let mut piano = Piano::new();
-    let _audio = audio::start(move |out| render(&mut piano, &mut player, &mut tap, out))?;
+    let tuner = ui.tuner.clone();
+    ui.load_pitch();
+    let _audio = audio::start(move |out| {
+        tuner.apply(&mut piano);
+        render(&mut piano, &mut player, &mut tap, out);
+    })?;
     let mut midi = midi::start().map_err(|e| eprintln!("{e}")).ok();
     ui.devices = midi.as_mut().map(midi::Midi::refresh);
     let mut ticks = 0;
@@ -115,14 +212,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_place_of_the_listener_survives_to_the_millimetre() {
+        for spot in [[-4., -6.], [4., 3.], [0.123, -1.987]] {
+            let back = unpack_spot(pack_spot(spot));
+            assert!((0..2).all(|i| (back[i] - spot[i]).abs() < 0.001));
+        }
+    }
+
+    #[test]
     fn control_snapshot_retains_pickup_and_all_four_values() {
-        for position in [Position::Player, Position::Strings, Position::Hall] {
+        for position in [
+            Position::Player,
+            Position::Strings,
+            Position::Hall,
+            Position::Free,
+        ] {
             let s = Settings {
                 position,
                 lid: 1.,
                 felt: 0.5,
                 room: 0.8342,
                 volume: 0.9261,
+                ..Settings::default()
             };
             let r = unpack(pack(s));
             assert_eq!(position, r.position);
@@ -277,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "uses the actual default output and CoreMIDI service, writing silence"]
+    #[ignore = "uses the actual default output and MIDI service, writing silence"]
     fn native_host_callbacks() {
         use std::sync::{Arc, atomic::AtomicUsize};
         let _host = input::TEST_HOST.lock().unwrap();

@@ -13,4 +13,5 @@ for view in $views; do
     cp "dist/cfx2/live-$view.png" "macos/grand/$view.png"
     cp "dist/cfx2/live-$view.marks" "macos/grand/$view.marks"
 done
-cargo test --offline --bin openps mac::grand
+python3 art/cfx/moves.py
+cargo test --offline --bin openps host::grand

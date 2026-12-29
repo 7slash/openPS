@@ -12,14 +12,47 @@ for (nm,a,b,r,k),pin in zip(scale['wires'],scale['pins']):
     wire_piece(nm,(x,y,866),a,.55,'steel','Tuning pins')
     cuboid((x,y,878),(4.9,4.9,8.2),'plated pin','Tuning pins',Matrix.Rotation(k*.164,3,'Z'))
     for zz in [863,865,867]:torus((x,y,zz),Z,3.3,.63,'nickel','Tuning pins',10,5)
-for i,(x,y,z,s,w,l) in enumerate(layout['damper_heads']):
-    d=V((s*l,l,0))
-    for dz,h,mat in [(6.65,10.6,'shadow'),(15.7,9.1,'ebony pore'),(21,1.8,'trim')]:
-        a=V((x,y,z+dz))
-        beam(a-d,a+d,w*2,h,mat,'Dampers',1.3 if mat=='ebony pore' else 0)
-    for t in [-.66,.66]:
-        a=V((x,y,z+21.9))+d*t
-        cyl(a,a+V((0,0,.7)),1.23,'graphite','Dampers',9)
+# Damper heads: a lacquered block, a thin red cloth and white felt that is cut
+# into wedges. The wedges reach down between the strings of a course.
+shader('damper lacquer',(.0032,.0030,.0034),.17,.01,.55,.06)
+shader('damper cloth',(.40,.006,.014),.85)
+shader('damper felt',(.83,.80,.735),.95)
+def damper(i,x,y,z,s,w,l):
+    xs=sorted(a[0] for _,a,_,_,k in scale['wires'] if k==i)
+    pitch=(xs[-1]-xs[0])/max(1,len(xs)-1)
+    e=w*.93
+    if len(xs)==3:half=[(e,8),(e,4.6),(pitch*1.02,.4),(pitch*.60,-3.4),(.4,-3.4)];notch=[(0,3.6)]
+    elif len(xs)==2:half=[(e,8),(e,4.2),(pitch*.55,.2),(pitch*.24,-3.4)];notch=[]
+    else:half=[(e,8),(e,1.2),(e*.86,-1.8),(2.2,-1.8)];notch=[(0,2.4)]
+    def part(tag,half,notch,mat,bev,near,far):
+        ring=half+notch+[(-u,v) for u,v in reversed(half)]
+        k=len(ring)
+        vs=[(x+s*q+u,y+q,z+v) for q in (near,far) for u,v in ring]
+        fs=[tuple(range(k)),tuple(range(k,2*k))[::-1]]+[(a,a+k,(a+1)%k+k,(a+1)%k) for a in range(k)]
+        o=mesh('Damper_%03d_%s'%(i+21,tag),vs,fs,mat,'Dampers',bev,bev>0)
+        bm=bmesh.new();bm.from_mesh(o.data);bmesh.ops.recalc_face_normals(bm,faces=bm.faces[:]);bm.to_mesh(o.data);bm.free()
+    # One block of felt at each end, and nothing between them.
+    part('felt',half,notch,'damper felt',0,-l+.5,-l*.30)
+    part('felt_far',half,notch,'damper felt',0,l*.30,l-.5)
+    part('cloth',[(w+.12,9.3),(w+.12,7.9)],[],'damper cloth',0,-l-.12,-l*.28)
+    part('cloth_far',[(w+.12,9.3),(w+.12,7.9)],[],'damper cloth',0,l*.28,l+.12)
+    # From the side the top is a wave: a rounded nose at each end, and a soft S
+    # from both of them up to a flat middle, where the wire is fixed.
+    nose=14.6
+    back=nose+min(14.,l*.48)
+    turn=min(5.,l*.24)
+    side=[(-l,9.3)]+[(-l+turn*(1-cos(t)),nose-turn*.75+turn*.75*sin(t)) for t in [k*pi/16 for k in range(8)]]
+    start,stop=-l+turn,-l*.22
+    for k in range(17):
+        q=k/16
+        side.append((start+(stop-start)*q,nose+(back-nose)*q*q*(3-2*q)))
+    side+=[(-u,v) for u,v in reversed(side)]
+    k=len(side)
+    vs=[(x+s*q+u*w,y+q,z+v) for u in (-1,1) for q,v in side]
+    fs=[tuple(range(k)),tuple(range(k,2*k))[::-1]]+[(a,a+k,(a+1)%k+k,(a+1)%k) for a in range(k)]
+    o=mesh('Damper_%03d_head'%(i+21),vs,fs,'damper lacquer','Dampers',1.1)
+    bm=bmesh.new();bm.from_mesh(o.data);bmesh.ops.recalc_face_normals(bm,faces=bm.faces[:]);bm.to_mesh(o.data);bm.free()
+for i,h in enumerate(layout['damper_heads']):damper(i,*h)
 for label,seq in [('Bass saddle',runs[:8]),('Wound bridge',runs[8:22]),('Long bridge',runs[22:])]:
     for dz,w,h,mat in [(-34,31,32,'spruce'),(-12,27,17,'umber'),(-3.8,25,4.6,'graphite')]:
         if label=='Bass saddle' and mat=='graphite':

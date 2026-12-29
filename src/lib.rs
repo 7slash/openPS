@@ -5,10 +5,12 @@
 mod acoustics;
 mod pedals;
 mod strings;
+mod voicing;
 
 use acoustics::{Air, Board};
 use pedals::Trapwork;
 use strings::Course;
+use voicing::Voicing;
 
 pub const RATE: usize = 48_000;
 const DT: f32 = 1. / RATE as f32;
@@ -22,6 +24,9 @@ struct Pedals {
     soft: bool,
 }
 
+/// Limits of `Settings::spot`: left and right, audience and beyond the tail.
+pub const ROOM: [[f32; 2]; 2] = [acoustics::ACROSS, acoustics::ALONG];
+
 /// Virtual stereo pickup. Does not change string motion or tuning.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Position {
@@ -29,12 +34,17 @@ pub enum Position {
     Player,
     Strings,
     Hall,
+    /// Two ears at `Settings::spot`.
+    Free,
 }
 
 /// Continuous controls are normalized to 0..=1.
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     pub position: Position,
+    /// Place of the free listener in metres: to the right of the middle of
+    /// the soundboard, and from there towards the tail. See `ROOM`.
+    pub spot: [f32; 2],
     pub lid: f32,
     pub felt: f32,
     pub room: f32,
@@ -45,6 +55,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             position: Position::Player,
+            spot: acoustics::START,
             lid: 1.,
             felt: 0.5,
             room: 0.,
@@ -53,12 +64,31 @@ impl Default for Settings {
     }
 }
 
+/// A complete set of strings at one pitch. Build it outside the audio thread
+/// and hand it to `Piano::restring`.
+pub struct Strings(Vec<Course>);
+
+impl Strings {
+    /// Equal temperament with A4 at the given frequency in Hz.
+    pub fn tuned(a4: f32) -> Self {
+        Self(strings::keyboard(if a4.is_finite() {
+            a4.clamp(LOWEST_A4, HIGHEST_A4)
+        } else {
+            440.
+        }))
+    }
+}
+
+pub const LOWEST_A4: f32 = 400.;
+pub const HIGHEST_A4: f32 = 480.;
+
 pub struct Piano {
     courses: Vec<Course>,
     pedals: Pedals,
     trapwork: Trapwork,
     board: Board,
     air: Air,
+    voicing: Voicing,
     target: Settings,
     now: Settings,
     idle: bool,
@@ -74,11 +104,12 @@ impl Default for Piano {
 impl Piano {
     pub fn new() -> Self {
         Self {
-            courses: strings::keyboard(),
+            courses: strings::keyboard(440.),
             pedals: Pedals::default(),
             trapwork: Trapwork::default(),
             board: Board::new(),
             air: Air::new(),
+            voicing: Voicing::new(),
             now: Settings::default(),
             target: Settings::default(),
             idle: true,
@@ -90,15 +121,34 @@ impl Piano {
         let norm = |x: f32| if x.is_finite() { x.clamp(0., 1.) } else { 0. };
         self.target = Settings {
             position: settings.position,
+            spot: settings.spot,
             lid: norm(settings.lid),
             felt: norm(settings.felt),
             room: norm(settings.room),
             volume: norm(settings.volume),
         };
         self.air.listen(settings.position, self.idle);
+        self.air.place(settings.spot);
         if self.idle {
             self.now = self.target;
         }
+    }
+
+    /// Exchange the strings without interrupting the sound. Ringing notes
+    /// glide to the new pitch. No allocation: the old set is returned in
+    /// place, to be dropped elsewhere.
+    pub fn restring(&mut self, strings: &mut Strings) {
+        std::mem::swap(&mut self.courses, &mut strings.0);
+        for (course, old) in self.courses.iter_mut().zip(&mut strings.0) {
+            course.inherit(old);
+        }
+    }
+
+    /// Current travel of each key, its damper head and its hammer, from A0
+    /// up. They range from 0 at rest to 1: the key down, the damper clear of
+    /// its strings, the hammer against them.
+    pub fn motion(&self) -> impl Iterator<Item = [f32; 3]> {
+        self.courses.iter().map(Course::motion)
     }
 
     pub fn note_on(&mut self, note: u8, velocity: u8) {
@@ -170,6 +220,7 @@ impl Piano {
         self.trapwork = Trapwork::default();
         self.board.clear();
         self.air.clear();
+        self.voicing.clear();
         self.idle = true;
         self.quiet = 0;
     }
@@ -245,7 +296,11 @@ impl Piano {
             for (radiated, key) in pressure.case.iter_mut().zip(keys) {
                 *radiated += key;
             }
-            let stereo = self.air.radiate(pressure, s.lid, s.room);
+            let stereo = self.voicing.step(
+                self.air.radiate(pressure, s.lid, s.room),
+                s.felt,
+                self.air.bench(),
+            );
             // Check before the volume control so muting cannot kill a tail.
             let amplitude = stereo[0].abs().max(stereo[1].abs());
             if !stereo[0].is_finite() || !stereo[1].is_finite() {

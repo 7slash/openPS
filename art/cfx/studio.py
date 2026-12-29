@@ -8,6 +8,7 @@ V=Vector
 root=Path.cwd()
 work=root/'target/cfx2'
 dest=root/'dist/cfx2'
+sys.path.append(str(work/'python')) # OpenCV, installed by jobs.py
 src=root/'art/cfx'
 args=sys.argv[sys.argv.index('--')+1:]
 stage=int(args[0]); names=args[1].split(','); pixels=int(args[2]); spp=int(args[3])
@@ -36,12 +37,19 @@ W=S.world.node_tree.nodes.get('Background')
 W.inputs[0].default_value=(.098,.110,.136,1)
 W.inputs[1].default_value=.36
 if not os.getenv('NO_GPU'):
-    try:
-        prefs=bpy.context.preferences.addons['cycles'].preferences
-        prefs.compute_device_type='METAL';prefs.refresh_devices()
-        for d in prefs.devices:d.use=d.type=='METAL'
-        S.cycles.device='GPU'
-    except Exception as e:print(e)
+    prefs=bpy.context.preferences.addons['cycles'].preferences
+    # Apple, Nvidia, AMD and Intel. Blender offers only what it was built with.
+    for kind in ('METAL','OPTIX','CUDA','HIP','ONEAPI'):
+        try:
+            prefs.compute_device_type=kind;prefs.refresh_devices()
+        except Exception:continue
+        cards=[d for d in prefs.devices if d.type==kind]
+        if cards:
+            for d in prefs.devices:d.use=d.type==kind
+            S.cycles.device='GPU'
+            print('Device',kind,cards[0].name,flush=True)
+            break
+    else:print('Device CPU',flush=True)
 collections={}; materials={};objects={}
 def group(n):
     if n not in collections:
@@ -64,7 +72,7 @@ shader("satin",(.0043,.0046,.0052),.34,.025,.02,.18)
 shader("shadow",(.0025,.0022,.003),.68)
 shader("ebony",(.0035,.00325,.00310),.285,.01,.13,.245)
 shader("ivory",(.801,.774,.707),.263,0,.13,.185)
-shader("plate",(.616,.265,.096),.259,.847,.205,.155)
+shader("plate",(.875,.398,.187),.259,.847,.205,.155)
 shader("brass",(.90,.521,.153),.172,.91,.27,.11)
 shader("steel",(.39,.42,.44),.189,.96,.135)
 shader("nickel",(.466,.425,.358),.145,.89,.2)
@@ -91,7 +99,7 @@ def grain(matname,c1,c2,stretch,rough,coat):
     ramp.color_ramp.elements[0].position=.25;ramp.color_ramp.elements[1].position=.74
     lk(noise.outputs[0],ramp.inputs[0]);lk(ramp.outputs[0],nd['Principled BSDF'].inputs['Base Color'])
 grain('wood',(.021,.003,.0008),(.15,.029,.007),(4,3,137),.22,.5)
-grain('spruce',(.337,.156,.048),(.613,.364,.156),(740,4,4),.43,.085)
+grain('spruce',(.465,.253,.098),(.846,.590,.320),(740,4,4),.43,.085)
 grain('key front',(.579,.528,.43),(.717,.682,.592),(8,7,1450),.31,.1)
 grain('ebony pore',(.00087,.00065,.00052),(.0084,.0072,.0067),(2140,38,1960),.24,.13)
 shader('key side',(.129,.112,.082),.56)
@@ -202,7 +210,9 @@ def render(n):
     S.render.filepath=str(dest/(os.environ.get('TAG','')+n+'.png'))
     print('Render',S.render.filepath,flush=True)
     bpy.ops.render.render(write_still=True)
-if os.getenv('CHECK_MARKS'):
+if os.getenv('MOTION'):
+    exec((src/'motion.py').read_text())
+elif os.getenv('CHECK_MARKS'):
     exec((src/'check_marks.py').read_text())
 else:
     for n in names:render(n)

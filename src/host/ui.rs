@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use super::canvas::{Align::*, Canvas, Font::*, mix};
-use super::grand::{Angle, Portrait};
+use super::grand::{Angle, Lid, Portrait, Pose};
 use super::recording::{Recorder, Status};
 use super::window::{self, Event};
 use crate::input;
@@ -15,12 +15,18 @@ const WHITE: u32 = 0xebeae5;
 const DIM: u32 = 0xa6a9a9;
 const EDGE: u32 = 0x383b3c;
 const RED: u32 = 0xf08075;
+// Key codes are physical positions, numbered as in macOS (kVK_ANSI_A = 0).
 const RECORD_KEY: u16 = 15; // kVK_ANSI_R
-const ANGLES: [(Angle, &str); 2] = [(Angle::Side, "Side"), (Angle::Front, "Front")];
-const POSITIONS: [(Position, &str); 3] = [
+const ANGLES: [(Angle, &str); 3] = [
+    (Angle::Side, "Side"),
+    (Angle::Front, "Front"),
+    (Angle::Action, "Action"),
+];
+const POSITIONS: [(Position, &str); 4] = [
     (Position::Player, "Player"),
     (Position::Strings, "Strings"),
     (Position::Hall, "Hall"),
+    (Position::Free, "Free"),
 ];
 const VELOCITY: u8 = 82;
 const CODES: [u16; 18] = [
@@ -62,7 +68,7 @@ impl Layout {
     }
     fn keyboard(self) -> f64 {
         match self.camera {
-            Angle::Side => self.h - 171.,
+            Angle::Side | Angle::Action => self.h - 171.,
             Angle::Front => self.h,
         }
     }
@@ -79,13 +85,25 @@ impl Layout {
         (self.play() + 134., self.w - 245.)
     }
     fn dial(self, i: usize) -> (f64, f64) {
-        (self.w - 209., self.cy() - 101. + i as f64 * 101.)
+        (self.w - 209., self.cy() - 138. + i as f64 * 92.)
     }
     fn angle(self) -> f64 {
         self.cy() - 28.
     }
     fn lid(self) -> f64 {
         self.cy() + 45.
+    }
+    /// Plan of the room for the free listening position.
+    fn map(self) -> Map {
+        let [[left, right], [low, high]] = openps::ROOM.map(|r| r.map(f64::from));
+        Map {
+            x: 290. - left * Map::SCALE,
+            y: 108. + high * Map::SCALE,
+            left,
+            right,
+            low,
+            high,
+        }
     }
     fn pickup(self) -> f64 {
         self.cy() + 135.
@@ -101,6 +119,7 @@ impl Layout {
         let available = self.rail() - 27. - 65.;
         let center = 65. + available / 2.;
         let (scale, y) = match self.camera {
+            Angle::Action => (((self.w - 570.) / 650.).min(available / 395.), center),
             Angle::Side => (((self.w - 580.) / 460.).min(available / 380.), center),
             Angle::Front => {
                 // The pedal tips are 244 points below the camera centre at
@@ -129,6 +148,12 @@ impl Layout {
         if self.camera == Angle::Front {
             return self.portrait().key_at(x, y);
         }
+        if self.camera == Angle::Action
+            && y < self.keyboard()
+            && let Some(hit) = self.portrait().key_at(x, y)
+        {
+            return Some(hit);
+        }
         let top = self.keyboard();
         self.keys()
             .filter(|&(_, left, w, h)| x >= left && x < left + w && y >= top && y <= top + h)
@@ -137,25 +162,157 @@ impl Layout {
     }
 }
 
+/// A plan of the room, seen from above, with the keyboard at the bottom.
+#[derive(Clone, Copy)]
+struct Map {
+    // Where the middle of the soundboard is on the screen.
+    x: f64,
+    y: f64,
+    // Limits in metres.
+    left: f64,
+    right: f64,
+    low: f64,
+    high: f64,
+}
+
+impl Map {
+    const SCALE: f64 = 22.; // points per metre
+
+    fn point(self, x: f64, y: f64) -> (f64, f64) {
+        (self.x + x * Self::SCALE, self.y - y * Self::SCALE)
+    }
+    fn frame(self) -> [f64; 4] {
+        let (x, y) = self.point(self.left, self.high);
+        let size = |a: f64, b: f64| (b - a) * Self::SCALE;
+        [x, y, size(self.left, self.right), size(self.low, self.high)]
+    }
+    /// The title above the plan belongs to it.
+    fn covers(self, x: f64, y: f64) -> bool {
+        let [left, top, w, h] = self.frame();
+        (left - 10. ..left + w + 10.).contains(&x) && (top - 34. ..top + h + 10.).contains(&y)
+    }
+    fn spot(self, x: f64, y: f64) -> [f32; 2] {
+        [
+            ((x - self.x) / Self::SCALE).clamp(self.left, self.right) as f32,
+            ((self.y - y) / Self::SCALE).clamp(self.low, self.high) as f32,
+        ]
+    }
+
+    fn draw(self, c: &Canvas, spot: [f32; 2], lid: f32) {
+        let [x, y, w, h] = self.frame();
+        c.round(x - 11., y - 35., w + 22., h + 46., 8., EDGE);
+        c.round(x - 10., y - 34., w + 20., h + 44., 7., 0x161819);
+        c.text("Free room", (x, y - 13.), 13., Bold, Left, WHITE);
+        let [u, v] = spot.map(f64::from);
+        // To the nearest point of the keyboard, case or tail.
+        let (dx, dy) = ((u.abs() - 0.78).max(0.), (-0.62 - v).max(v - 2.).max(0.));
+        let away = dx.hypot(dy);
+        let label = if away < 0.05 {
+            "at the piano".to_owned()
+        } else {
+            format!("{away:.1} m away")
+        };
+        c.text(&label, (x + w, y - 13.), 12., Normal, Right, GOLD);
+        c.round(x, y, w, h, 4., 0x232728);
+        for k in 1..=((self.high - self.low) as i32) {
+            c.rect(
+                x,
+                self.point(0., self.low + f64::from(k)).1,
+                w,
+                1.,
+                0x2a2f30,
+            );
+        }
+        for k in 1..((self.right - self.left) as i32) {
+            c.rect(
+                self.point(self.left + f64::from(k), 0.).0,
+                y,
+                1.,
+                h,
+                0x2a2f30,
+            );
+        }
+        let shape = |points: &[(f64, f64)]| -> Vec<_> {
+            points.iter().map(|&(x, y)| self.point(x, y)).collect()
+        };
+        // Straight side in the bass, the bentside in the treble.
+        c.poly(
+            &shape(&[
+                (-0.78, -0.62),
+                (-0.78, 1.7),
+                (-0.7, 1.92),
+                (-0.5, 2.),
+                (-0.28, 1.95),
+                (-0.1, 1.75),
+                (0., 1.4),
+                (0.12, 1.),
+                (0.4, 0.62),
+                (0.68, 0.36),
+                (0.78, 0.1),
+                (0.78, -0.62),
+            ]),
+            0x050606,
+        );
+        if lid > 0. {
+            // The inside, visible under the raised lid.
+            c.poly(
+                &shape(&[
+                    (-0.68, -0.2),
+                    (-0.68, 1.65),
+                    (-0.5, 1.88),
+                    (-0.3, 1.82),
+                    (-0.1, 1.35),
+                    (0.05, 0.93),
+                    (0.35, 0.53),
+                    (0.68, 0.1),
+                    (0.68, -0.2),
+                ]),
+                if lid > 0.5 { 0xb9793f } else { 0x7a5230 },
+            );
+            c.line(&shape(&[(-0.78, -0.3), (-0.78, 1.7)]), 2., GOLD);
+        }
+        let (a, b) = (self.point(-0.68, -0.38), self.point(0.68, -0.58));
+        c.rect(a.0, a.1, b.0 - a.0, b.1 - a.1, WHITE);
+        // The head from above, nose towards the tail, with both ears.
+        let (u, v) = self.point(u, v);
+        c.circle(u, v, 11.5, 0x161819);
+        c.circle(u - 8., v + 0.5, 3., GOLD);
+        c.circle(u + 8., v + 0.5, 3., GOLD);
+        c.poly(
+            &[(u - 3.2, v - 6.5), (u, v - 11.5), (u + 3.2, v - 6.5)],
+            GOLD,
+        );
+        c.circle(u, v, 8., GOLD);
+        c.circle(u, v + 0.8, 5.4, 0x6b5232);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
     None,
     Keys,
+    Head,
     Volume,
     Seek(u32),
     Curve(f64, i8),
     Dial(usize, f64, f64),
+    Pitch(f64, f64),
 }
 
-fn curve_path() -> Option<std::path::PathBuf> {
-    Some(
-        std::path::PathBuf::from(std::env::var_os("HOME")?)
-            .join("Library/Application Support/openPS/midi-curve"),
-    )
+const STANDARD_PITCH: f64 = 440.;
+
+fn saved_path(name: &str) -> Option<std::path::PathBuf> {
+    let (base, folder) = if cfg!(windows) {
+        ("APPDATA", "openPS")
+    } else {
+        ("HOME", "Library/Application Support/openPS")
+    };
+    let base = std::path::PathBuf::from(std::env::var_os(base)?);
+    Some(base.join(folder).join(name))
 }
 
-fn save_curve(value: i8) -> std::io::Result<()> {
-    if let Some(path) = curve_path() {
+fn save(name: &str, value: impl ToString) -> std::io::Result<()> {
+    if let Some(path) = saved_path(name) {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -175,6 +332,11 @@ pub struct Ui {
     drag: Drag,
     mouse: Option<u8>,
     held: [bool; 88],
+    pose: Pose,
+    lid: Lid,
+    settled: u8, // ticks until the frames of the lid are freed
+    pitch: f64,
+    pub tuner: std::sync::Arc<super::Tuner>,
     key_notes: [Option<u8>; 18],
     latches: [bool; 3],
     pedal_keys: [bool; 3],
@@ -202,6 +364,11 @@ impl Ui {
             drag: Drag::None,
             mouse: None,
             held: [false; 88],
+            pose: Pose::REST,
+            lid: Lid::at(super::play_settings().lid),
+            settled: 0,
+            pitch: STANDARD_PITCH,
+            tuner: super::Tuner::new(),
             key_notes: [None; 18],
             latches: [false; 3],
             pedal_keys: [false; 3],
@@ -211,12 +378,37 @@ impl Ui {
         }
     }
     pub fn load_curve(&mut self) {
-        self.curve = curve_path()
+        self.curve = saved_path("midi-curve")
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|s| s.trim().parse::<i8>().ok())
             .unwrap_or(0)
             .clamp(-100, 100);
         input::set_curve(self.curve);
+    }
+
+    /// Restore the saved concert pitch before playback starts.
+    pub fn load_pitch(&mut self) {
+        let saved = saved_path("concert-pitch")
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| s.trim().parse().ok());
+        if let Some(hz) = saved {
+            self.set_pitch(hz);
+        }
+    }
+    /// A4 in whole hertz. Ringing strings glide to the new pitch.
+    fn set_pitch(&mut self, hz: f64) {
+        let hz = hz
+            .round()
+            .clamp(openps::LOWEST_A4.into(), openps::HIGHEST_A4.into());
+        if hz != self.pitch {
+            self.pitch = hz;
+            self.tuner.request(hz as f32);
+        }
+    }
+    fn save_pitch(&self) {
+        if let Err(err) = save("concert-pitch", self.pitch) {
+            eprintln!("Could not save the concert pitch: {err}");
+        }
     }
 
     pub fn handle(&mut self, e: Event) {
@@ -248,8 +440,29 @@ impl Ui {
                 let held = std::array::from_fn(|i| input::held(i as u8 + LOW));
                 let pedals = PEDALS.map(|(cc, _, _)| input::pedal_value(cc));
                 let last = input::last_strike();
+                self.tuner.collect();
+                let motion: [[f64; 3]; 88] = std::array::from_fn(super::motion);
+                let target = Pose {
+                    held,
+                    keys: motion.map(|m| m[0]),
+                    dampers: motion.map(|m| m[1]),
+                    hammers: motion.map(|m| m[2]),
+                    pedals: pedals.map(|v| f64::from(v) / 127.),
+                };
+                let lid = self.lid.follow(self.settings.lid);
+                if lid && self.lid == Lid::at(self.settings.lid) {
+                    self.settled = 40;
+                } else if self.settled > 0 {
+                    self.settled -= 1;
+                    if self.settled == 0 {
+                        Portrait::forget_motion();
+                    }
+                }
+                let moving = lid || self.pose != target;
+                self.pose.follow(&target);
                 if self.recorder.tick()
                     || advance
+                    || moving
                     || held != self.held
                     || pedals != self.pedals
                     || last != self.last
@@ -276,13 +489,16 @@ impl Ui {
         }
     }
     fn save_curve(&self) {
-        if let Err(err) = save_curve(self.curve) {
+        if let Err(err) = save("midi-curve", self.curve) {
             eprintln!("Could not save MIDI curve: {err}");
         }
     }
     fn up(&mut self) {
         if matches!(self.drag, Drag::Curve(..)) {
             self.save_curve();
+        }
+        if matches!(self.drag, Drag::Pitch(..)) {
+            self.save_pitch();
         }
         if let Some(n) = self.mouse.take() {
             input::mouse(n, 0);
@@ -372,7 +588,11 @@ impl Ui {
         match i {
             0 => self.settings.felt as f64,
             1 => self.settings.room as f64,
-            _ => (self.velocity - 1) as f64 / 126.,
+            2 => (self.velocity - 1) as f64 / 126.,
+            _ => {
+                let low = f64::from(openps::LOWEST_A4);
+                (self.pitch - low) / (f64::from(openps::HIGHEST_A4) - low)
+            }
         }
     }
     fn down(&mut self, x: f64, y: f64) {
@@ -400,8 +620,13 @@ impl Ui {
             self.player_down(x);
             return;
         }
+        if self.settings.position == Position::Free && l.map().covers(x, y) {
+            self.drag = Drag::Head;
+            self.motion(x, y);
+            return;
+        }
         let hit = l.hit(x, y);
-        if hit.is_some() || (l.camera == Angle::Side && y >= l.keyboard()) {
+        if hit.is_some() || (l.camera != Angle::Front && y >= l.keyboard()) {
             self.drag = Drag::Keys;
             self.play_mouse(hit);
             return;
@@ -443,8 +668,8 @@ impl Ui {
             }
             return;
         }
-        if (l.angle()..l.angle() + 34.).contains(&y) && (50.0..269.0).contains(&x) {
-            self.layout.camera = ANGLES[((x - 50.) / 112.5) as usize].0;
+        if (l.angle()..l.angle() + 34.).contains(&y) && (50.0..275.0).contains(&x) {
+            self.layout.camera = ANGLES[((x - 50.) / 75.) as usize].0;
             return;
         }
         if (l.lid()..l.lid() + 54.).contains(&y) && (50.0..275.0).contains(&x) {
@@ -452,14 +677,23 @@ impl Ui {
             super::set(self.settings);
         }
         if (l.pickup()..l.pickup() + 34.).contains(&y) && (50.0..275.0).contains(&x) {
-            self.settings.position = POSITIONS[((x - 50.) / 75.) as usize].0;
+            self.settings.position = POSITIONS[((x - 50.) / 56.25) as usize].0;
             super::set(self.settings);
         }
-        for i in 0..3 {
+        for i in 0..4 {
             let (dx, dy) = l.dial(i);
             if (x - dx).abs() < 42. && (y - dy).abs() < 42. {
-                self.drag = Drag::Dial(i, x - y, self.value(i));
+                self.drag = if i == 3 {
+                    Drag::Pitch(x - y, self.pitch)
+                } else {
+                    Drag::Dial(i, x - y, self.value(i))
+                };
             }
+        }
+        let (dx, dy) = l.dial(3);
+        if (dx + 56. ..l.w - 20.).contains(&x) && (y - dy).abs() < 30. {
+            self.set_pitch(STANDARD_PITCH);
+            self.save_pitch();
         }
     }
     fn play_mouse(&mut self, hit: Option<(u8, f64)>) {
@@ -483,9 +717,12 @@ impl Ui {
             }
             Drag::Keys => return self.play_mouse(self.layout.hit(x, y)),
             Drag::Seek(_) => self.drag = Drag::Seek(self.seek_position(x)),
+            Drag::Head => self.settings.spot = self.layout.map().spot(x, y),
             Drag::Volume => {
                 self.settings.volume = ((x - self.layout.w + 262.) / 119.).clamp(0., 1.) as f32
             }
+            // Two pixels per hertz, for exact values.
+            Drag::Pitch(start, hz) => return self.set_pitch(hz + (x - y - start) / 2.),
             Drag::Dial(i, start, value) => {
                 let v = (value + (x - y - start) / 155.).clamp(0., 1.) as f32;
                 match i {
@@ -503,7 +740,7 @@ impl Ui {
         let l = self.layout;
         let (w, h) = (l.w, l.h);
         c.rect(0., 0., w, h, BG);
-        l.portrait().draw(c, self.settings.lid, &self.held);
+        l.portrait().draw(c, self.lid, &self.pose);
         c.rect(0., 0., w, 65., BAR);
         c.rect(0., 64., w, 1., EDGE);
         for (i, b) in [19., 25., 22., 17., 12., 8.].into_iter().enumerate() {
@@ -514,7 +751,7 @@ impl Ui {
         self.draw_curve(c);
         let mx = w - 464.;
         let (status, color) = match self.devices {
-            None => ("CoreMIDI offline".into(), 0xe89077),
+            None => (window::MIDI_OFFLINE.into(), 0xe89077),
             Some(0) => ("No controller".into(), 0x777e80),
             Some(n) => (format!("MIDI  ·  {n} connected"), 0x8fd5a1),
         };
@@ -570,8 +807,8 @@ impl Ui {
         for (i, (angle, label)) in ANGLES.into_iter().enumerate() {
             option_button(
                 c,
-                (50. + 112.5 * i as f64, l.angle()),
-                106.5,
+                (50. + 75. * i as f64, l.angle()),
+                69.,
                 label,
                 l.camera == angle,
             );
@@ -611,13 +848,16 @@ impl Ui {
         for (i, (position, label)) in POSITIONS.into_iter().enumerate() {
             option_button(
                 c,
-                (50. + 75. * i as f64, y),
-                69.,
+                (50. + 56.25 * i as f64, y),
+                50.25,
                 label,
                 self.settings.position == position,
             );
         }
-        for (i, title) in ["Hammer felt", "Room", "Key velocity"].iter().enumerate() {
+        for (i, title) in ["Hammer felt", "Room", "Key velocity", "Concert pitch"]
+            .iter()
+            .enumerate()
+        {
             let (x, y) = l.dial(i);
             let val = self.value(i);
             dial(c, x, y, val);
@@ -627,9 +867,14 @@ impl Ui {
                 0 if val < 0.5 => format!("{:.0}% softer", 100. - val * 200.),
                 0 => format!("{:.0}% harder", val * 200. - 100.),
                 1 => format!("{:.0}%", val * 100.),
-                _ => format!("{} / 127", self.velocity),
+                2 => format!("{} / 127", self.velocity),
+                _ if self.pitch == STANDARD_PITCH => "A4 = 440 Hz".to_owned(),
+                _ => format!("A4 = {} Hz · reset", self.pitch),
             };
             c.text(&info, (x + 60., y + 20.), 14., Normal, Left, GOLD);
+        }
+        if self.settings.position == Position::Free {
+            l.map().draw(c, self.settings.spot, self.settings.lid);
         }
         self.draw_player(c);
         let y = l.strip();
@@ -639,7 +884,8 @@ impl Ui {
         for (x, t) in [(55., "Z"), (144., "X")] {
             c.round(x - 16., y - 15., 32., 30., 5., EDGE);
             c.round(x - 15., y - 14., 30., 28., 4., 0x222526);
-            c.text(t, (x, y + 5.), 14., Normal, Center, WHITE);
+            let key = window::legend(t);
+            c.text(&key, (x, y + 5.), 14., Normal, Center, WHITE);
         }
         c.text(
             &format!("C{}", self.base / 12 - 1),
@@ -671,7 +917,7 @@ impl Ui {
                 if on { GOLD } else { 0x383b3c },
             );
             c.text(
-                shortcut,
+                &window::legend(shortcut),
                 (x + 6. + key * 0.5, y + 4.5),
                 12.,
                 Normal,
@@ -687,7 +933,7 @@ impl Ui {
         c.rect(x + 12., y - 4., 8., 8., DIM);
         c.text("Panic", (x + 29., y + 5.), 13., Normal, Left, WHITE);
         c.text("Esc", (x + 69., y + 4.), 11., Normal, Left, DIM);
-        if l.camera == Angle::Side {
+        if l.camera != Angle::Front {
             self.draw_keys(c);
         }
         if self.help {
@@ -876,7 +1122,8 @@ impl Ui {
                 4.,
                 if live { 0x78443e } else { EDGE },
             );
-            c.text("R", (x + 91.5, y + 4.5), 12., Normal, Center, WHITE);
+            let key = window::legend("R");
+            c.text(&key, (x + 91.5, y + 4.5), 12., Normal, Center, WHITE);
         }
         let x = x + 117.;
         match status {
@@ -939,47 +1186,32 @@ impl Ui {
         c.rect(23., y - 4., l.w - 46., 5., 0x92392f);
         for shade in [false, true] {
             for (n, x, w, h) in l.keys().filter(|k| black(k.0) == shade) {
-                let pressed = self.held[(n - LOW) as usize];
+                let i = (n - LOW) as usize;
+                let dip = self.pose.keys[i];
+                let lit = if self.held[i] { dip } else { 0. };
                 let b = y + h;
                 if shade {
-                    c.round(x - 0.65, y, w + 1.3, h + 1.4, 2., 0x625e55);
-                    c.round(x, y, w, h, 2., if pressed { 0x845c32 } else { 0x060708 });
-                    c.round(
-                        x + 1.3,
-                        y,
-                        w - 2.6,
-                        h - 7.,
-                        1.5,
-                        if pressed { 0xd89f57 } else { 0x262729 },
-                    );
+                    // The cap sinks towards the naturals, so its front face
+                    // gets shorter and its shadow narrower.
+                    let shadow = 3.5 * (1. - dip);
+                    c.round(x + 1., y, w + shadow, h + shadow, 2.5, 0x55524b);
+                    c.round(x, y, w, h, 2., mix(0x060708, 0x6b4a26, lit));
+                    let cap = h - 13. + 9. * dip;
+                    c.round(x + 1.3, y, w - 2.6, cap, 1.5, mix(0x262729, 0xd89f57, lit));
+                    let edge = mix(0x59595b, GOLD, lit);
+                    c.line(&[(x + 1.7, y + 2.), (x + 1.7, y + cap - 2.)], 0.7, edge);
                     c.line(
-                        &[(x + 1.7, y + 2.), (x + 1.7, b - 9.)],
-                        0.7,
-                        if pressed { GOLD } else { 0x59595b },
-                    );
-                    c.line(
-                        &[(x + 2., b - 6.), (x + w - 2., b - 6.)],
+                        &[(x + 2., y + cap), (x + w - 2., y + cap)],
                         1.,
-                        if pressed { GOLD } else { 0x555759 },
+                        mix(0x555759, GOLD, lit),
                     );
                 } else {
-                    let key = if pressed { GOLD } else { 0xeceae3 };
-                    c.round(
-                        x + 0.55,
-                        y,
-                        w - 1.05,
-                        h,
-                        2.5,
-                        if pressed { 0xb88c54 } else { 0xaba99f },
-                    );
-                    c.round(
-                        x + 0.55,
-                        y,
-                        w - 1.05,
-                        h - if pressed { 1.5 } else { 5. },
-                        2.2,
-                        key,
-                    );
+                    let key = mix(0xeceae3, GOLD, lit);
+                    let face = mix(0xaba99f, 0xa87f4a, lit);
+                    c.round(x + 0.55, y, w - 1.05, h, 2.5, face);
+                    // The surface covers more of the front as it goes down.
+                    let surface = h - 11. + 8.5 * dip;
+                    c.round(x + 0.55, y, w - 1.05, surface, 2.2, key);
                     for j in 0..14 {
                         c.rect(
                             x + 0.55,
@@ -989,10 +1221,20 @@ impl Ui {
                             mix(0xb3aa98, key, j as f64 / 14.),
                         );
                     }
+                    // Its neighbours now stand above it and cast a shadow.
+                    if dip > 0. {
+                        let (left, right) = (x + 0.55, x + w - 0.5);
+                        for (edge, inner) in [(left, left + 3.2), (right, right - 2.)] {
+                            let wedge = [(edge, y), (inner, y + surface), (edge, y + surface)];
+                            c.wash(&wedge, 0x000000, 0.42 * dip);
+                        }
+                    }
+                }
+                if !shade {
                     if n % 12 == 0 {
                         c.text(
                             &format!("C{}", n / 12 - 1),
-                            (x + w * 0.5, b - 12.),
+                            (x + w * 0.5, b - 18. + 5. * dip),
                             10.,
                             Normal,
                             Center,
@@ -1003,8 +1245,8 @@ impl Ui {
                 if let Some(&label) = LABELS.get(n.wrapping_sub(self.base) as usize) {
                     let ink = if shade { 0xe2e1dc } else { 0x3c3d3c };
                     c.text(
-                        label,
-                        (x + w * 0.5, b - if shade { 15. } else { 31. }),
+                        &window::legend(label),
+                        (x + w * 0.5, b - if shade { 21. } else { 37. } + 5. * dip),
                         12.,
                         Bold,
                         Center,
@@ -1049,7 +1291,7 @@ impl Ui {
                 "Save a stereo WAV in Music/openPS. Click to reveal.",
             ),
             (
-                "Open MIDI · ⌘O",
+                window::OPEN_MIDI,
                 "Drop a file to play. Return pauses or resumes.",
             ),
             (
@@ -1062,7 +1304,8 @@ impl Ui {
         .enumerate()
         {
             let base = y + 73. + i as f64 * 22.;
-            c.text(label, (x + 30., base), 14., Bold, Left, GOLD);
+            let label = window::legend(label);
+            c.text(&label, (x + 30., base), 14., Bold, Left, GOLD);
             c.text(detail, (x + 175., base), 14., Normal, Left, WHITE);
         }
     }
@@ -1208,7 +1451,7 @@ mod tests {
         // Switching the visual camera during a sustained file note keeps
         // the transport moving, without dropping the key or sustain pedal.
         let frame = ui.player.frame;
-        ui.handle(Event::Down(216., ui.layout.angle() + 17.));
+        ui.handle(Event::Down(160., ui.layout.angle() + 17.));
         advance(&mut ui);
         assert_eq!(ui.layout.camera, Angle::Front);
         assert!(ui.player.frame > frame && ui.player.playing);
@@ -1294,7 +1537,11 @@ mod tests {
                 ui.handle(Event::Down(x, (l.lid() + 17.) * l.scale));
                 ui.handle(Event::Down(x, (l.pickup() + 17.) * l.scale));
                 let controls = super::super::pack(ui.settings);
-                for (x, angle) in [(215., Angle::Front), (103., Angle::Side)] {
+                for (x, angle) in [
+                    (235., Angle::Action),
+                    (160., Angle::Front),
+                    (103., Angle::Side),
+                ] {
                     ui.handle(Event::Down(
                         x * l.scale,
                         (ui.layout.angle() + 17.) * l.scale,
@@ -1323,7 +1570,7 @@ mod tests {
         };
         input::panic_off();
         advance(&mut ui);
-        ui.handle(Event::Down(211., ui.layout.angle() + 15.));
+        ui.handle(Event::Down(160., ui.layout.angle() + 15.));
         // Independent targets on the default 1140 × 745 front portrait.
         for lid in [0., 0.5, 1.] {
             ui.settings.lid = lid;
@@ -1367,12 +1614,40 @@ mod tests {
             let l = ui.layout;
             assert!(l.pickup() + 34. < l.strip() - 36.);
             for (i, (position, _)) in POSITIONS.into_iter().enumerate().rev() {
-                let x = 84.5 + i as f64 * 75.;
+                let x = 75. + i as f64 * 56.25;
                 ui.handle(Event::Down(x * l.scale, (l.pickup() + 17.) * l.scale));
                 assert_eq!(ui.settings.position, position);
                 assert_eq!(ui.settings.lid, 1.);
                 assert!(ui.drag == Drag::None);
             }
+        }
+    }
+
+    #[test]
+    fn the_head_can_be_dragged_through_the_room_but_not_out_of_it() {
+        let _host = input::TEST_HOST.lock().unwrap();
+        let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
+        for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
+            ui.layout = Layout::new(width, height, Angle::Front);
+            let (l, map) = (ui.layout, ui.layout.map());
+            let [_, top, _, tall] = map.frame();
+            assert!(top > 65. + 34. && top + tall + 10. < l.rail() - 27.);
+            let start = ui.settings.spot;
+            let (x, y) = map.point(1.5, -3.);
+            // The plan only takes clicks while it is visible.
+            ui.settings.position = Position::Hall;
+            ui.handle(Event::Down(x * l.scale, y * l.scale));
+            ui.handle(Event::Up(0., 0.));
+            assert_eq!(ui.settings.spot, start);
+            ui.settings.position = Position::Free;
+            ui.handle(Event::Down(x * l.scale, y * l.scale));
+            let [u, v] = ui.settings.spot;
+            assert!((u - 1.5).abs() < 0.01 && (v + 3.).abs() < 0.01);
+            ui.handle(Event::Drag(9000., 9000.));
+            assert_eq!(ui.settings.spot, [openps::ROOM[0][1], openps::ROOM[1][0]]);
+            ui.handle(Event::Up(0., 0.));
+            assert!(ui.drag == Drag::None);
+            ui.settings.spot = start;
         }
     }
 

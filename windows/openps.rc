@@ -1,0 +1,31 @@
+// Compiled resources are checked in, so a normal build needs no resource
+// compiler. After a change, run windows/resources.sh from the root.
+#include <winver.h>
+#pragma code_page(65001)
+
+1 ICON "openps.ico"
+1 24 "openps.manifest"
+
+1 VERSIONINFO
+FILEVERSION 0,8,0,0
+PRODUCTVERSION 0,8,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "openPS"
+            VALUE "ProductName", "openPS"
+            VALUE "FileVersion", "0.8.0"
+            VALUE "ProductVersion", "0.8.0"
+            VALUE "OriginalFilename", "openPS.exe"
+            VALUE "LegalCopyright", "GPL-3.0-only"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

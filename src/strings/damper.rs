@@ -59,6 +59,11 @@ impl Damper {
         self.sleeping = self.height <= -SEATED;
     }
 
+    /// Height above the strings relative to a fully lifted head.
+    pub(super) fn travel(&self) -> f32 {
+        (self.height / self.support(1.)).clamp(0., 1.)
+    }
+
     pub(super) fn can_rest(&self, lift: f32) -> bool {
         self.support(lift) <= -SEATED
     }

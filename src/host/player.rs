@@ -1,9 +1,9 @@
-//! The UI prepares a complete playback cursor. Core Audio advances it by
+//! The UI prepares a complete playback cursor. The audio thread advances it by
 //! rendered samples, independently of the run loop and hardware buffer size.
 #![forbid(unsafe_code)]
 mod smf;
 
-use super::audio::Slot;
+use super::slot::Slot;
 use crate::input;
 use openps::Piano;
 use smf::Song;
