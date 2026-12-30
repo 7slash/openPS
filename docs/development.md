@@ -32,7 +32,7 @@ The app requires 64-bit Windows 10 version 1703 or later. Use a stable Rust tool
 cargo build --release --offline
 ```
 
-The result is `target\release\openps.exe`, a single file with the images, icon, version and manifest inside. It uses only DLLs that are part of Windows. It is not signed, so SmartScreen can show a warning on another computer.
+The result is `target\release\openps.exe`, a single file with the piano models, icon, version and manifest inside. It uses only DLLs that are part of Windows, and a graphics driver with OpenGL 3.3. It is not signed, so SmartScreen can show a warning on another computer.
 
 To build on Linux, install MinGW-w64 and the `x86_64-pc-windows-gnu` target. Add `--target x86_64-pc-windows-gnu` to the command.
 
@@ -161,19 +161,28 @@ The two optional tests use the audio device. They replace the output with silenc
 
 ## Piano artwork
 
-A normal build uses the images and coordinates in the repository. Each of the two camera angles has three lid positions. The [drawing code](../src/host/grand.rs) loads each image and its coordinates when necessary. The user interface thread keeps a bitmap at the display resolution and draws the active keys and individual strings.
+The `models` folder holds one `.scene` file for each piano and camera, about 260 MB in total. They are part of the program, so a build needs them and the executable is approximately 280 MB. A normal build does not need Blender.
+
+The [live view](../src/live/mod.rs) draws the models off screen with OpenGL 3.3 and hands the picture to the [piano display](../src/host/grand.rs). The cameras do not move. Thus, the light on wood, metal and felt is computed once with Blender and stored in the surfaces. The program calculates the grain, the moving parts and the reflections in the lacquer.
+
+To look at a piano without a window, run this command. The arguments are the piano, the view, the lid angle in degrees, the width and the output file. Note numbers after the file name press keys.
+
+```sh
+cargo run --release --offline --example stage -- boesendorfer front 32 1300 target/front.ppm 60 64 67
+```
 
 **CAUTION**
 
-The last command replaces all six PNG files and their `.marks` files in `macos/grand`.
+The commands in the [model instructions](../art/cfx/README.md#live-models) replace the files in `models`. A complete calculation can take hours.
 
-To make new images, use macOS with SolidCraft and Blender. See the [model instructions](../art/cfx/README.md) for the configuration.
+### Compare the pianos
 
 ```sh
-sh art/cfx/build.sh
-python3 art/cfx/verify.py
-sh art/cfx/app.sh
+cargo run --release --offline --example pianos
+cargo run --release --offline --example resonance -- yamaha
 ```
+
+The first program lists the level, tail and peak of single notes. The second measures how loudly a held string answers another note.
 
 ## Architecture and safety
 
@@ -183,7 +192,7 @@ The [Rust library](../src/lib.rs) calculates the sound. The host supplies events
 
 Each `Piano` instance owns its memory. One stereo frame contains two `f32` values.
 
-1. Call `Piano::new` before the first audio callback.
+1. Call `Piano::new`, or `Piano::of` for a different piano, before the first audio callback.
 2. Call `configure` to set the initial controls.
 3. Call `render` for the frames before the next event.
 4. At the event frame, call the applicable method from the table.
@@ -198,7 +207,7 @@ Each `Piano` instance owns its memory. One stereo frame contains two `f32` value
 | Change to a control | `configure` |
 | Immediate stop | `silence` |
 
-The library prohibits unsafe Rust. It contains the [strings and action](../src/strings.rs), [dampers](../src/strings/damper.rs), [pedals](../src/pedals.rs), and [acoustics](../src/acoustics.rs). The [input queue](../src/input.rs), [controls](../src/host/ui.rs), and [piano display](../src/host/grand.rs) also use safe Rust.
+The library prohibits unsafe Rust. It contains the [four pianos](../src/make.rs), [strings and action](../src/strings.rs), [dampers](../src/strings/damper.rs), [pedals](../src/pedals.rs), and [acoustics](../src/acoustics.rs). The [input queue](../src/input.rs), [controls](../src/host/ui.rs), and [piano display](../src/host/grand.rs) also use safe Rust.
 
 ### Desktop host
 
@@ -230,6 +239,7 @@ On Windows, the same four modules use unsafe Rust, with [slot.rs](../src/host/sl
 | Module | Responsibility | Check before a change |
 |---|---|---|
 | [window.rs](../src/win/window.rs) | Win32 window, input, file dialog and file drop. | Check each structure against the 64-bit SDK headers. Do not open a dialog during a call to the user interface. |
+| [gl.rs](../src/live/gl.rs), [mod.rs](../src/live/mod.rs) | Load OpenGL and draw the piano off screen, on both systems. | One context stays current on the user interface thread until the end. Check each function type against the OpenGL 3.3 specification. |
 | [canvas.rs](../src/win/canvas.rs) | Draw with GDI+ into a buffer that the module owns. | Flush GDI+ before direct access to the pixels. |
 | [midi.rs](../src/win/midi.rs) | Receive WinMM messages and stamp them with the performance counter. | Close a device only from the user interface thread. |
 | [audio.rs](../src/win/audio.rs) | Shared-mode WASAPI on the default output, with a change of device during playback. | Check each COM method slot against the SDK headers. |
@@ -238,6 +248,6 @@ On Windows, the same four modules use unsafe Rust, with [slot.rs](../src/host/sl
 
 - Do not allocate memory or wait for another thread in the audio or MIDI callback.
 - Keep file access and the search through previous MIDI events outside the audio callback.
-- Keep image data on the user interface thread.
+- Keep image data and OpenGL calls on the user interface thread.
 - Use the [recording buffer](model.md#capturing-the-live-signal) to transfer audio to the file writer.
 - Check the memory layout and lifetime assumptions in the applicable module before you change a native interface.

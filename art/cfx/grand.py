@@ -4,8 +4,10 @@ Millimetres, keyboard on -Y.  Run from the openPS source root.
 import json,sys,math,subprocess,os
 from pathlib import Path
 from math import sin,cos,radians,sqrt,dist,hypot
-BASE=Path('dist/cfx2').absolute()
-OUT=Path('target/cfx2').absolute()
+sys.path.insert(0,'art/cfx')
+from makes import *
+BASE=folder('dist/cfx2').absolute()
+OUT=folder('target/cfx2').absolute()
 for p in [BASE,OUT]: p.mkdir(parents=True,exist_ok=True)
 SC=os.environ.get('SOLIDCRAFT_CLI','/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli')
 stage=int(sys.argv[1]) if len(sys.argv)>1 else 8

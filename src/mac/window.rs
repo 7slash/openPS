@@ -272,12 +272,7 @@ unsafe extern "C" fn draw(view: Id, _: Id, _: Rect) {
         let graphics = send!(class(c"NSGraphicsContext"), c"currentContext", Id);
         let context = send!(graphics, c"CGContext", Id);
         if !context.is_null() {
-            let resizing = send!(view, c"inLiveResize", Bool) == YES;
-            if resizing {
-                // Rebuild the portrait at final resolution on the next tick.
-                redraw();
-            }
-            Canvas::with(context, resizing, |canvas| {
+            Canvas::with(context, |canvas| {
                 dispatch(Event::Draw {
                     canvas,
                     width: bounds.size.width,

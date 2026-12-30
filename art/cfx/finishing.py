@@ -53,12 +53,12 @@ for u,v in [(356.4,615.5),(449.4,689.5)]:
                        (9,9.8),(11.5,8),(12.5,4.4)],'plate','Cast seats',36)
     fastener(xy(u,v),4.6,869.2)
 # A narrow bright arris on each bearing, then the short steel lengths beyond it.
-for start,stop in [(0,8),(8,22),(22,49),(49,67),(67,88)]:
+for start,stop in BANKS:
     row=runs[start:stop]
     for i,(a,b,voices) in enumerate(row):
         d=(V(b)-V(a)).normalized()
         normal=V((d.y,-d.x,0))
-        p=V(b)+d*(27 if start==0 else 53 if start==8 else 45 if start==22 else 34)
+        p=V(b)+d*(27 if start==0 else 53 if start==SINGLES else 45 if start==WOUND else 34)
         q=V(b)-d*7
         for v in range(voices):
             loc=q+normal*(v-(voices-1)/2)*3.75
@@ -66,15 +66,15 @@ for start,stop in [(0,8),(8,22),(22,49),(49,67),(67,88)]:
         # Termination ramp and side of the notched cap.
         beam(q-d*7,q+d*4,8.7,2.15,'umber','Cap notches')
         t=V(a)+d*20
-        if start<49:
+        if start<WOUND+27:
             spin(t,Z,[(-9,3.35),(-2,4.25),(1.3,4.25),(2.6,3.75),(3.1,2)],'fine brass','Agraffes',16)
             cyl(t-V((0,0,7)),t+V((0,0,6)),1.45,'nickel','Agraffes',10)
     # The red felt strip lies under the short afterlengths at the hitch bank.
-    if start<22:continue
+    if start<WOUND:continue
     strip=[]
     for a,b,_ in row:
         d=(V(b)-V(a)).normalized()
-        strip.append(V(b)+d*(31 if start==0 else 54 if start==8 else 45 if start==22 else 34)-V((0,0,4.5)))
+        strip.append(V(b)+d*(31 if start==0 else 54 if start==SINGLES else 45 if start==WOUND else 34)-V((0,0,4.5)))
     rail(strip,14,6.1,'felt','String braid')
 # Socket on the small unmarked cap at the treble end.
 x,y,r=layout['cup']
@@ -96,12 +96,12 @@ bead('Crown bead',[p+V((-3,0,5)) for p in crest],1.64,'gold edge','Crown carving
 # Every tail now arrives at its own bored seat. Use the same coordinates
 # as the CAD sketches so the felt and hitch heads cannot drift off the wires.
 holes=layout['bass_drills']+layout['table_drills']+layout['bell_drills']
-assert len(holes)==len(scale['wires'])==243
+assert len(holes)==len(scale['wires'])==WIRES
 singles=[];wound=[]
 for (x,y,r),(name,a,b,_,k) in zip(holes,scale['wires']):
-    bass=k<22
-    floor_z=843 if k<8 else 848 if 22<=k<45 else 854
-    top=855 if k<8 else 872 if bass else 869
+    bass=k<WOUND
+    floor_z=843 if k<SINGLES else 848 if WOUND<=k<WOUND+23 else 854
+    top=855 if k<SINGLES else 872 if bass else 869
     end=V((x,y,top))
     start=V(b)
     direction=(end-start).normalized()
@@ -110,7 +110,7 @@ for (x,y,r),(name,a,b,_,k) in zip(holes,scale['wires']):
     gauge=.77 if bass else .47
     wire_piece(name,start,tangent,gauge,'nickel' if bass else 'steel','Hitch tails')
     if bass:
-        (singles if k<8 else wound).append((start,end))
+        (singles if k<SINGLES else wound).append((start,end))
     cyl((x,y,floor_z-10),end+V((0,0,6)),r-.15,'plated pin','Duplex hitch',16,.42)
     torus(end,Z,r+.18,gauge,'steel','Duplex hitch',18,6)
     cyl(end-normal*(r+.2),end-direction*13-normal*.9,gauge,'nickel','Hitch tails',9)

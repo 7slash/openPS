@@ -1,7 +1,7 @@
 //! Standard MIDI Files (RP-001). Parse on a worker, merge by tick and
 //! convert once to the piano's sample clock, retaining fractional frames.
 #![forbid(unsafe_code)]
-use openps::{HIGH, LOW, RATE};
+use openps::{HIGH, KEYS, LOW, RATE};
 use std::{fs::File, io::Read, path::Path};
 
 const INVALID: &str = "Invalid MIDI file";
@@ -120,7 +120,7 @@ fn track(mut r: Reader, out: &mut Vec<(u64, Event)>) -> Result<u64> {
 // A single piano has one damper per key. Lift only after the last
 // overlapping part releases, and combine each pedal across channels.
 struct Parts {
-    keys: [[u32; 16]; 88],
+    keys: [[u32; 16]; KEYS],
     pedals: [[u8; 16]; 4],
 }
 impl Parts {
@@ -212,7 +212,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Song> {
     };
     let mut events = Vec::new();
     let mut parts = Parts {
-        keys: [[0; 16]; 88],
+        keys: [[0; 16]; KEYS],
         pedals: [[0; 16]; 4],
     };
     for (at, event) in raw {

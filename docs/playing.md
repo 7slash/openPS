@@ -1,6 +1,6 @@
 # Player guide
 
-[openPS](../README.md) · [MIDI files](#play-a-midi-file) · [Recording](#record-a-take) · [MIDI keyboard](#adjust-a-sensitive-midi-keyboard) · [Sound](#listening-position)
+[openPS](../README.md) · [Pianos](#four-pianos) · [MIDI files](#play-a-midi-file) · [Recording](#record-a-take) · [MIDI keyboard](#adjust-a-sensitive-midi-keyboard) · [Sound](#listening-position)
 
 ## Play a chord
 
@@ -13,6 +13,19 @@ openPS sends stereo audio to the default audio output on your computer. The **Vo
 5. Release **Space**. The dampers decrease the vibration of the strings.
 
 If a note continues to sound unexpectedly, press **Escape**. This stops playback and clears all notes, pedal positions, and room reflections.
+
+## Four pianos
+
+Click a piano on the left. The app saves the choice.
+
+| Piano | Keys | Character of the model |
+|---|---:|---|
+| **Steinway** D-274 | 88 | Stiffer bass strings and lighter strings above. The upper partials fade sooner. |
+| **Yamaha** CFX | 88 | The reference model, clear and brilliant. |
+| **Fazioli** F278 | 88 | A pure, slowly fading middle range. |
+| **Bösendorfer** 290 Imperial | 97 | Warm, with a strong fundamental. The nine additional bass keys are black and go down to C0. |
+
+A change of piano stops the notes that sound. All other settings stay the same.
 
 ## Keyboard and mouse
 
@@ -32,7 +45,7 @@ The shortcuts use physical key positions. The table shows the labels on a US key
 | **/** | Show the control guide. |
 | **Command-Q**, or **Alt-F4** on Windows | Close openPS. |
 
-Only notes from A0 to C8 can sound. At the limits of the keyboard, some shortcuts have no effect.
+Only notes from A0 to C8 can sound, or from C0 on the Bösendorfer. At the limits of the keyboard, some shortcuts have no effect.
 
 To play a note, click a key. For a louder note, click near the front edge. To play successive notes, drag across the keys.
 
@@ -47,7 +60,9 @@ To increase a dial setting, drag up or to the right.
 
 You can change the view during a performance. The camera angle has no effect on the sound.
 
-Each active key and its reflection show a light. With the lid open or half open, you can see up to three illuminated strings for each note. Only the visible parts of the strings show light. The closed lid hides all the strings.
+Each active key shows a light. With the lid open or half open, you can see up to three illuminated strings for each note. The closed lid hides all the strings.
+
+The cameras are fixed. If the graphics processor needs too long for a picture, the app draws the piano with less detail.
 
 ## Play a MIDI file
 
@@ -130,6 +145,16 @@ To hear the [effect of velocity in the upper register](model.md#touch-across-the
 5. Compare the initial sound of each note with the sound that continues after the strike.
 
 For results for all 88 keys, see the [measurement record](research.md#what-changed).
+
+## Open strings
+
+A string without its damper answers other notes. To hear this without the pedal, use this procedure.
+
+1. Press and hold G slowly, so that it does not sound.
+2. Strike the C below it and release it.
+3. Listen to the G. Its string continues to sound.
+
+The answer is strongest when the two notes have a partial in common, as in a fifth or an octave.
 
 ## Listening position
 

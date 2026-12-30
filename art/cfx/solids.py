@@ -14,7 +14,8 @@ from pathlib import Path
 import manifold3d as m3
 import numpy as np
 
-out = Path('target/cfx2')
+from makes import folder
+out = folder('target/cfx2')
 base = out / f'piano{sys.argv[1] if len(sys.argv) > 1 else 8}'
 commands = json.loads(base.with_suffix('.json').read_text())['commands']
 values = {}

@@ -2,7 +2,7 @@
 mod keybed;
 mod surface;
 
-use super::{DT, Position, RATE};
+use super::{DT, Make, Position, RATE};
 use std::f32::consts::{PI, TAU};
 use surface::Surface;
 
@@ -29,9 +29,9 @@ pub(super) struct Contact {
 }
 
 impl Contact {
-    pub fn new(note: u8, leverage: f32) -> Self {
+    pub fn new(note: u8, low: u8, leverage: f32) -> Self {
         let x = if note <= 40 {
-            (note - 21) as f32 / 19.
+            (note - low) as f32 / (40 - low) as f32
         } else {
             2. + 5. * (note - 41) as f32 / 67.
         };
@@ -250,28 +250,30 @@ pub(super) struct Board {
 }
 
 impl Board {
-    pub fn new() -> Self {
+    pub fn new(make: Make) -> Self {
+        let traits = make.traits();
         let mut modes = Vec::new();
         let mut surface = Surface::new();
         // Orthotropic plate approximation. The effective spans are shorter
         // than the case. These bending coefficients and losses are estimates.
-        let (a, b) = (2.75 - 0.85, 1.60 - 0.29);
+        let [a, b] = traits.panel;
         for m in 1..=24 {
             for n in 1..=20 {
                 let x = m as f32 / a;
                 let y = n as f32 / b;
                 // Bending, effective in-plane tension from the crown
                 // and a low-frequency restoring term from the rim.
-                let f = ((40.32 * x * x).powi(2)
-                    + (24.48 * y * y).powi(2)
-                    + (42.84 * x * y).powi(2)
-                    + 25.6_f32.powi(2) * (x * x + y * y)
-                    + 50_f32.powi(2))
-                .sqrt();
+                let f = traits.pitch
+                    * ((40.32 * x * x).powi(2)
+                        + (24.48 * y * y).powi(2)
+                        + (42.84 * x * y).powi(2)
+                        + 25.6_f32.powi(2) * (x * x + y * y)
+                        + 50_f32.powi(2))
+                    .sqrt();
                 if f > 4550. {
                     continue;
                 }
-                let loss = 6.3 + 0.037 * f;
+                let loss = traits.damping * (6.3 + 0.037 * f);
                 let decay = (-loss * DT).exp();
                 let (s, c) = (TAU * f * DT).sin_cos();
                 let sample = |u: f32, v: f32| (PI * m as f32 * u).sin() * (PI * n as f32 * v).sin();
@@ -327,14 +329,15 @@ impl Board {
         }
         // Project each key at its own position on the rail. Otherwise
         // simultaneous notes excite all cabinet modes in phase.
-        let key_shapes = (0..88)
+        let count = make.keys();
+        let key_shapes = (0..count)
             .map(|key| {
-                let x = 0.08 + 0.84 * (key as f32 + 0.5) / 88.;
+                let x = 0.08 + 0.84 * (key as f32 + 0.5) / count as f32;
                 std::array::from_fn(|i| (PI * x * (i + 1) as f32).sin())
             })
             .collect();
         Self {
-            keybed: keybed::Keybed::new(),
+            keybed: keybed::Keybed::new(count),
             bays: std::array::from_fn(Bay::new),
             local: [
                 Band::new(CROWN_HZ, 1.24),
@@ -544,8 +547,8 @@ mod bridge_tests {
     #[test]
     fn bridge_interpolation_preserves_work_and_the_scale_break() {
         let velocity = [0.7, -0.2, 0.8, -0.5, 0.1, 0.9, -0.4, 0.3];
-        for n in crate::LOW..=crate::HIGH {
-            let pin = Contact::new(n, 0.83);
+        for n in 21..=crate::HIGH {
+            let pin = Contact::new(n, 21, 0.83);
             let force = -1.21;
             let mut field = [0.; 8];
             pin.drive(&mut field, force);
@@ -589,7 +592,7 @@ mod bridge_tests {
     #[test]
     fn an_impulse_propagates_reciprocally_between_bridges() {
         let impulse = |from: usize, to: usize| {
-            let mut board = Board::new();
+            let mut board = Board::new(crate::Make::Yamaha);
             let mut f = [0.; 8];
             f[from] = 1.;
             let mut out = Vec::new();

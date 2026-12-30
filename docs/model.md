@@ -193,6 +193,19 @@ The mean error in twelve frequency bands decreased from 5.5 dB to approximately 
 
 Measurements in this document from version 0.8.0 and earlier do not include these changes.
 
+### Four pianos
+
+[make.rs](../src/make.rs) describes each piano. The CFX is the reference. The other pianos have ratios to it for the length, core and tension of the strings, the hammers, the strike line, the losses, the unisons, the grip of the bridge, the soundboard and the voicing.
+
+| Piano | Source of the ratios |
+|---|---|
+| Steinway D-274 | Differences between recorded single notes of a D-274 and a Yamaha concert grand, smoothed |
+| Yamaha CFX | The model in the rest of this document |
+| Fazioli F278 | Recorded single notes of a nine-foot Fazioli, in the same way |
+| Bösendorfer 290 Imperial | Published dimensions and stringing, and the usual description of its tone. No free recording was available |
+
+The Imperial has nine more keys, from C0 to G♯0. The pianos do not copy one particular instrument, and no manufacturer took part. openPS contains no recordings.
+
 ### Transverse vibration
 
 Each mode stores velocity and displacement multiplied by angular frequency. Each time step rotates this pair of values and applies the loss. A struck wire has up to 192 transverse modes below 15 kHz.
@@ -230,6 +243,8 @@ Each mode also has a sensitivity of `1/(1 + Bn²)`. As the wire loses energy, it
 ### Sympathetic vibration and duplex segments
 
 An open wire without a strike uses up to 12 primary modes. Motion of the supports can excite these modes. From F6 (MIDI 89) through C8, the 20 highest notes have no dampers.
+
+Neighbouring keys pull on the same wooden bridge cap. Part of the local yielding of a bearing (`SHARED_BEARING`) thus reaches the wires of all other keys, in addition to the path through the soundboard. The same factor applies to the force and to the motion that returns, so the coupling cannot add energy. An open string answers a struck note at their common partials. The [resonance program](../examples/resonance.rs) measures the level, and a test requires that a fifth and an octave answer on all four pianos.
 
 From D4 up, each wire has a short segment beyond each support. These duplex segments can vibrate with the damper down. Each has up to four modes through 15 kHz. The front and rear losses differ. Each segment applies force to its support and receives the same support velocity as the speaking length.
 

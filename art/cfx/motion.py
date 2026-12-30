@@ -36,7 +36,7 @@ def lid_pose(name,leaf,a):
                 if o.name=='Front_leaf' or o.name in leaf_trim:
                     o.matrix_world=fold@o.matrix_world
             elif o.name not in ('Stick_socket','Prop_corbel') and not o.name.startswith('Stick hinge'):
-                bottom=V((.680,.771,.948));before=V((.28,.820,1.679))-bottom
+                bottom=STAY[0];before=STAY[1]-bottom
                 after=lidpt(1272,820,-6,a)*.001-bottom
                 rot=before.rotation_difference(after).to_matrix().to_4x4()
                 o.matrix_world=around(bottom,rot@Matrix.Scale(after.length/before.length,4))@orig[o]
@@ -54,6 +54,7 @@ def lid_frames(name):
 NARROW=.91
 def narrow_case():
     own=('Natural_','Sharp_','Lip_')
+    inner,outer=KEYBOARD*.001+.0025,.712+WIDER*.001
     for o in list(S.objects):
         g=o.users_collection[0].name if o.users_collection else ''
         if o.type!='MESH' or o.name.startswith(own) or g=='Reflection cards':continue
@@ -63,8 +64,8 @@ def narrow_case():
         if o.data.users>1:o.data=o.data.copy()
         for v in o.data.vertices:
             p=o.matrix_world@v.co;a=abs(p.x)
-            if corner and .62<a<=.712:a=.62+(a-.62)*(.712*NARROW-.62)/.092
-            elif not corner or a>.712:a*=NARROW
+            if corner and inner<a<=outer:a=inner+(a-inner)*(outer*NARROW-inner)/(outer-inner)
+            elif not corner or a>outer:a*=NARROW
             p.x=math.copysign(a,p.x);v.co=back@p
         o.data.update()
     for p,q,_ in runs:p[0]*=NARROW;q[0]*=NARROW
@@ -112,10 +113,10 @@ def action_scene():
     bm.to_mesh(board.data);bm.free()
     parts=dict(keys=[],hammers=[],dampers=[])
     keyspots=dict((m,x) for m,x in layout['keys'])
-    for m in range(21,109):
+    for m in range(FIRST,109):
         names=['Sharp_%03d'%m] if m%12 in (1,3,6,8,10) else ['Natural_%03d'%m,'Lip_%03d'%m]
         x=keyspots[m]
-        i=m-21
+        i=m-FIRST
         (sx,sy,sz),(bx,by,_),_=runs[i]
         slope=(bx-sx)/(by-sy)
         length=by-sy
@@ -154,7 +155,7 @@ def action_scene():
         parts['keys'][-1].append(box('Post_foot_%03d'%m,(hx,444,747),(7,19,5),'red cloth',.8,'Action'))
         # Head: rounded felt over a wooden moulding. Drawn in the struck
         # position, the crown touching the strings.
-        size=1-.26*i/87
+        size=1-.26*i/(KEYS-1)
         top=sz-1.1
         def solid(name,profile,width,mat,bev):
             k=len(profile)
@@ -166,7 +167,7 @@ def action_scene():
              [(13.4*sin(t)**.9,-21+21*cos(t)) for t in [k*pi*.62/9 for k in range(1,10)]]+[(10,-47),(6,-58)]
         core=[(-4.4,-40),(4.4,-40),(5.6,-60),(5.2,-74),(-5.2,-74),(-5.6,-60)]
         under=[(-6.6,-50),(6.6,-50),(5.9,-60),(-5.9,-60)]
-        width=11.0-1.9*i/87
+        width=11.0-1.9*i/(KEYS-1)
         head=[solid('Felt_%03d'%m,felt,width,'hammer felt',1.5),
               solid('Staple_%03d'%m,under,width-.4,'maple',.4),
               solid('Core_%03d'%m,core,width-1.2,'maple',.8)]
@@ -179,22 +180,22 @@ def action_scene():
         parts['hammers'].append((head,axle*.001,hx,strike,size,top,width))
     rail_z=min(p[1].z for p in parts['hammers'])*1000
     ys=[p[1].y*1000 for p in parts['hammers']]
-    rail_y=sum(ys)/88-6
+    rail_y=sum(ys)/KEYS-6;wide=2*(KEYBOARD-617.5)
     spots=[p[2] for p in parts['hammers']]
     # The extruded rail with its grooves and screws carries the flanges.
-    box('Hammer rail',(0,rail_y,rail_z-16),(1288,18,24),'aluminium',1.2,'Action')
-    for z in (-7,-12,-20,-25):box('Rail rib %d'%z,(0,rail_y-9.4,rail_z+z),(1288,2,2.6),'aluminium',.6,'Action')
+    box('Hammer rail',(0,rail_y,rail_z-16),(1288+wide,18,24),'aluminium',1.2,'Action')
+    for z in (-7,-12,-20,-25):box('Rail rib %d'%z,(0,rail_y-9.4,rail_z+z),(1288+wide,2,2.6),'aluminium',.6,'Action')
     batches.clear()
     def screw(x,y,z,dy,dz,r,mat):
         cyl((x,y,z),(x,y+dy,z+dz),r,mat,'Action',16)
-    for k in range(17):screw(-616+77*k,rail_y-8,rail_z-16,-4,0,4,'nickel')
+    for k in range(17):screw((-616+77*k)*(1+wide/1235),rail_y-8,rail_z-16,-4,0,4,'nickel')
     for x in spots:
         screw(x,rail_y+1,rail_z+4,0,3.2,2.3,'steel')
     # Brass pillars where the levers part.
     ends=[(p+q)/2 for p,q in zip(spots,spots[1:]) if q-p>20]
     for x in ends:
         i=max(k for k,q in enumerate(spots) if q<x)
-        l,h=keyspots[i+21],keyspots[i+22]
+        l,h=keyspots[i+FIRST],keyspots[i+FIRST+1]
         screw((l+h)/2+(x-(l+h)/2)*.36,324,712,0,44,2.2,'brass')
     # The key stop rail and its nuts.
     for x in (-520,-260,0,260,520):
@@ -202,30 +203,30 @@ def action_scene():
     for (g,mat),(vv,ff) in batches.items():mesh('Action '+mat,vv,ff,mat,'Action',0,True)
     batches.clear()
     for i,x in enumerate(spots):box('Flange %d'%i,(x,rail_y+3,rail_z+1),(8.6,20,6.5),'maple',.8,'Action')
-    box('Key stop rail',(0,196,745),(1262,21,9),'rail wood',2.2,'Action')
-    box('Key stop cloth',(0,196,739.6),(1262,23,2.4),'red cloth',.4,'Action')
+    box('Key stop rail',(0,196,745),(1262+wide,21,9),'rail wood',2.2,'Action')
+    box('Key stop cloth',(0,196,739.6),(1262+wide,23,2.4),'red cloth',.4,'Action')
     # Cast brackets at both ends and at the breaks between the sections.
     breaks=[(p+q)/2 for p,q in zip(spots,spots[1:]) if q-p>20]
     print('Breaks',[round(x) for x in breaks],flush=True)
     top=rail_z-26
     foot=[(400,706),(470,706),(470,712),(452,722),(444,740),(444,top),(rail_y-9,top),(rail_y-9,top-8),(422,752),(418,734),(408,720),(396,712)]
-    for k,x in enumerate([-639]+breaks+[639]):
-        n=len(foot);t=5.5 if abs(x)>630 else 3.6
+    for k,x in enumerate([-639-wide/2]+breaks+[639+wide/2]):
+        n=len(foot);t=5.5 if abs(x)>630+wide/2 else 3.6
         v=[(x+s*t,py,pz) for s in (-1,1) for py,pz in foot]
         f=[tuple(range(n)),tuple(range(n,2*n))[::-1]]+[(q,q+n,(q+1)%n+n,(q+1)%n) for q in range(n)]
         mesh('Bracket %d'%k,v,f,'bracket','Action',1)
     # The key frame below the fronts, with the felt that stops the keys.
-    box('Key frame front',(0,28,679),(1240,30,32),'beech',2,'Action')
-    box('Key frame felt',(0,42,697),(1238,54,5),'green felt',1.2,'Action')
-    for x in (-636,636):box('Key frame side %d'%x,(x,330,716),(20,300,34),'beech',2,'Action')
-    box('Action floor',(0,430,702),(1296,520,8),'shadow',0,'Action')
-    box('Back wall',(0,738,752),(1342,8,112),'shadow',0,'Action')
+    box('Key frame front',(0,28,679),(1240+wide,30,32),'beech',2,'Action')
+    box('Key frame felt',(0,42,697),(1238+wide,54,5),'green felt',1.2,'Action')
+    for x in (-636-wide/2,636+wide/2):box('Key frame side %d'%x,(x,330,716),(20,300,34),'beech',2,'Action')
+    box('Action floor',(0,430,702),(1296+wide,520,8),'shadow',0,'Action')
+    box('Back wall',(0,738,752),(1342+wide,8,112),'shadow',0,'Action')
     parts['dampers']=[o for o in S.objects if o.users_collection and o.users_collection[0].name=='Dampers']
     return parts
 
 def action_camera():
     parts=action_scene()
-    cam=camera('Exposed action',0,float(os.getenv('ELEV','25')),3.3,(0,.47,.845),1.45)
+    cam=camera('Exposed action',0,float(os.getenv('ELEV','25')),3.3,(0,.47,.845),1.45*KEYBOARD/617.5)
     pose('front-open')
     for g in ('Lid','Lid trim','Music_desk','Stay'):
         collections[g].hide_render=collections[g].hide_viewport=True
@@ -279,7 +280,7 @@ def action_frames():
         assert 3<len(c)<256,len(c)
         return [(float(box[0][0]+(u+.5)/4),float(box[0][1]+(v+.5)/4)) for u,v in c]
     def silhouette(objs):return outline(filled(objs))
-    regions=[dict(head=[],shank=[]) for _ in range(88)]
+    regions=[dict(head=[],shank=[]) for _ in range(KEYS)]
     for k in range(STEPS):
         place(k/(STEPS-1))
         for i,r in enumerate(regions):
@@ -320,7 +321,7 @@ def keys():
     """
     import cv2
     import numpy as np
-    depth=4;phases=3;first_note=21
+    depth=4;phases=3
     if os.getenv('VIEW')=='action':
         parts,cam=action_camera();S.camera=cam;S.render.resolution_y=round(pixels*395/650)
         view='action'
@@ -328,7 +329,7 @@ def keys():
         rail=objects['Hammer rail']
     else:
         pose(names[0]);view='front' if names[0].startswith('front') else 'side'
-        own=[[objects[q] for q in (['Sharp_%03d'%m] if m%12 in (1,3,6,8,10) else ['Natural_%03d'%m,'Lip_%03d'%m])] for m in range(21,109)]
+        own=[[objects[q] for q in (['Sharp_%03d'%m] if m%12 in (1,3,6,8,10) else ['Natural_%03d'%m,'Lip_%03d'%m])] for m in range(FIRST,109)]
     w,h=S.render.resolution_x,S.render.resolution_y
     home={o:o.matrix_world.copy() for g in own for o in g}
     def press(t,phase):
@@ -419,18 +420,18 @@ def keys():
         frames=[]
         for p in range(phases):
             press(k/depth,p);now=numbers();frames.append(now)
-            for i in range(p,88,phases):
+            for i in range(p,KEYS,phases):
                 mine=lambda n,base:n==base+i
                 gone=np.zeros(rest.shape,bool);other=np.zeros(rest.shape,bool)
                 for base in (100,200,300):
                     gone|=mine(rest,base)&~mine(now,base)
                     if base>100:other|=mine(now,base)
                 notes[i].append(dict(key=outlines(mine(now,100)),other=outlines(other),gaps=outlines(cv2.dilate(gone.astype(np.uint8),np.ones((3,3),np.uint8)),6)))
-        for i in range(88):
+        for i in range(KEYS):
             # Where each of two neighbours would show the other one at rest.
             pairs=[]
             for j in (i+1,i+2):
-                if j>87:pairs.append([]);continue
+                if j>=KEYS:pairs.append([]);continue
                 a,b=index(frames[i%phases]),index(frames[j%phases])
                 free=lambda n,q:(n==q)|(n==-1)
                 between=((b==i)&free(a,j))|((a==j)&free(b,i))
@@ -475,7 +476,7 @@ def pads():
         S.render.use_border=S.render.use_crop_to_border=True
         S.render.border_min_x=(x0+.3)/w;S.render.border_max_x=(x1+.3)/w;S.render.border_min_y=(h-y1+.3)/h;S.render.border_max_y=(h-y0+.3)/h
         return [int(v) for v in (x0,y0,x1,y1)]
-    parts=[[o for o in S.objects if o.name.startswith('Damper_%03d_'%(i+21))] for i in range(len(heads))]
+    parts=[[o for o in S.objects if o.name.startswith('Damper_%03d_'%(i+FIRST))] for i in range(len(heads))]
     everything=[o for o in S.objects if o.type=='MESH']
     own={o for p in parts for o in p}
     seen={o for o in everything if o.visible_camera}-own # not the light cards
@@ -550,5 +551,6 @@ elif os.environ['MOTION']=='test':
     import cv2 # needed by the other jobs
     action_camera();still(dest/'test.png')
 elif os.environ['MOTION']=='pads':pads()
+elif os.environ['MOTION']=='none':pass # for live.py
 elif os.environ['MOTION']=='keys':keys()
 else:action_frames()

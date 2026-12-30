@@ -1,7 +1,7 @@
 //! Original performances for comparing successive model changes offline.
 mod concert;
 
-use openps::{Piano, Position, RATE, Settings};
+use openps::{Make, Piano, Position, RATE, Settings};
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -27,10 +27,10 @@ fn write_frames(file: &mut impl Write, frames: &[[f32; 2]]) -> io::Result<()> {
     Ok(())
 }
 
-pub fn demo(path: &Path) -> io::Result<()> {
+pub fn demo(path: &Path, make: Make) -> io::Result<()> {
     const BEAT: usize = RATE * 3 / 8;
     let mut file = wave(path, BEAT * 40)?;
-    let mut piano = Piano::new();
+    let mut piano = Piano::of(make, 440.);
     piano.configure(close_settings());
     let mut buf = vec![[0.; 2]; BEAT];
     let sequence: [&[(u8, u8)]; 32] = [
@@ -204,9 +204,9 @@ fn isolated_keys() -> Vec<(usize, Event)> {
     events
 }
 
-pub fn singles(path: &Path, room: u8, lid: u8) -> io::Result<()> {
+pub fn singles(path: &Path, make: Make, room: u8, lid: u8) -> io::Result<()> {
     perform(
-        path,
+        (path, make),
         isolated_keys(),
         24,
         Settings {
@@ -219,13 +219,13 @@ pub fn singles(path: &Path, room: u8, lid: u8) -> io::Result<()> {
     )
 }
 
-pub fn study(path: &Path, room: u8, lid: u8) -> io::Result<()> {
-    perform(path, score(), 19, close_settings(), room, lid)
+pub fn study(path: &Path, make: Make, room: u8, lid: u8) -> io::Result<()> {
+    perform((path, make), score(), 19, close_settings(), room, lid)
 }
 
-pub fn concert(path: &Path, room: u8, lid: u8) -> io::Result<()> {
+pub fn concert(path: &Path, make: Make, room: u8, lid: u8) -> io::Result<()> {
     perform(
-        path,
+        (path, make),
         concert::score(),
         concert::SECONDS,
         Settings {
@@ -239,14 +239,14 @@ pub fn concert(path: &Path, room: u8, lid: u8) -> io::Result<()> {
 }
 
 fn perform(
-    path: &Path,
+    (path, make): (&Path, Make),
     events: Vec<(usize, Event)>,
     seconds: usize,
     settings: Settings,
     room: u8,
     lid: u8,
 ) -> io::Result<()> {
-    let mut piano = Piano::new();
+    let mut piano = Piano::of(make, 440.);
     piano.configure(Settings {
         room: f32::from(room) / 100.,
         lid: f32::from(lid) / 100.,

@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn exchange_on_the_wound_strings_preserves_energy_before_material_losses() {
         // G1 has a close match at its third longitudinal mode.
-        let mut wire = Wire::new(&Scale::new(31), 0., 0.);
+        let mut wire = Wire::new(&Scale::new(31, crate::Make::Yamaha.traits()), 0., 0.);
         let pair = wire.longitudinal[2].pair.as_mut().unwrap();
         let [i, j] = pair.indices;
         assert_eq!(j - i, 3);
@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn only_products_present_in_the_slope_projection_are_coupled() {
         let mut count = 0;
-        for key in crate::strings::keyboard(440.) {
+        for key in crate::strings::keyboard(440., crate::Make::Yamaha) {
             for wire in &key.wires {
                 for (k, mode) in wire.longitudinal.iter().enumerate() {
                     if let Some(pair) = &mode.pair {

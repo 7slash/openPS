@@ -3,19 +3,26 @@
 #![forbid(unsafe_code)]
 
 mod acoustics;
+mod make;
 mod pedals;
 mod strings;
 mod voicing;
 
 use acoustics::{Air, Board};
+pub use make::Make;
 use pedals::Trapwork;
 use strings::Course;
 use voicing::Voicing;
 
 pub const RATE: usize = 48_000;
 const DT: f32 = 1. / RATE as f32;
-pub const LOW: u8 = 21;
+/// The lowest key of any piano. See `Make::low`.
+pub const LOW: u8 = 12;
 pub const HIGH: u8 = 108;
+#[cfg(test)]
+const A0: u8 = 21;
+/// Keys from `LOW` to `HIGH`.
+pub const KEYS: usize = (HIGH - LOW) as usize + 1;
 
 #[derive(Clone, Copy, Default)]
 struct Pedals {
@@ -66,16 +73,17 @@ impl Default for Settings {
 
 /// A complete set of strings at one pitch. Build it outside the audio thread
 /// and hand it to `Piano::restring`.
-pub struct Strings(Vec<Course>);
+pub struct Strings(Vec<Course>, Make);
 
 impl Strings {
     /// Equal temperament with A4 at the given frequency in Hz.
-    pub fn tuned(a4: f32) -> Self {
-        Self(strings::keyboard(if a4.is_finite() {
+    pub fn tuned(a4: f32, make: Make) -> Self {
+        let a4 = if a4.is_finite() {
             a4.clamp(LOWEST_A4, HIGHEST_A4)
         } else {
             440.
-        }))
+        };
+        Self(strings::keyboard(a4, make), make)
     }
 }
 
@@ -83,6 +91,11 @@ pub const LOWEST_A4: f32 = 400.;
 pub const HIGHEST_A4: f32 = 480.;
 
 pub struct Piano {
+    make: Make,
+    low: u8,
+    // The last sample of a replaced piano, on its way to zero.
+    fading: [f32; 2],
+    replaced: bool,
     courses: Vec<Course>,
     pedals: Pedals,
     trapwork: Trapwork,
@@ -103,13 +116,21 @@ impl Default for Piano {
 
 impl Piano {
     pub fn new() -> Self {
+        Self::of(Make::default(), 440.)
+    }
+
+    pub fn of(make: Make, a4: f32) -> Self {
         Self {
-            courses: strings::keyboard(440.),
+            make,
+            low: make.low(),
+            fading: [0.; 2],
+            replaced: false,
+            courses: Strings::tuned(a4, make).0,
             pedals: Pedals::default(),
             trapwork: Trapwork::default(),
-            board: Board::new(),
+            board: Board::new(make),
             air: Air::new(),
-            voicing: Voicing::new(),
+            voicing: Voicing::new(make),
             now: Settings::default(),
             target: Settings::default(),
             idle: true,
@@ -134,18 +155,40 @@ impl Piano {
         }
     }
 
+    pub fn make(&self) -> Make {
+        self.make
+    }
+
+    /// Move the performance to another piano. The old one stops within a few
+    /// milliseconds and is returned in place. No allocation.
+    pub fn replace(&mut self, next: &mut Self) {
+        next.configure(self.target);
+        next.pedals = self.pedals;
+        next.trapwork.settle(self.pedals);
+        for course in &mut next.courses {
+            course.settle_damper(self.pedals.sustain);
+        }
+        next.fading = self.fading;
+        next.replaced = true;
+        std::mem::swap(self, next);
+    }
+
     /// Exchange the strings without interrupting the sound. Ringing notes
     /// glide to the new pitch. No allocation: the old set is returned in
     /// place, to be dropped elsewhere.
     pub fn restring(&mut self, strings: &mut Strings) {
+        // The set may have been ordered before a change of piano.
+        if strings.1 != self.make {
+            return;
+        }
         std::mem::swap(&mut self.courses, &mut strings.0);
         for (course, old) in self.courses.iter_mut().zip(&mut strings.0) {
             course.inherit(old);
         }
     }
 
-    /// Current travel of each key, its damper head and its hammer, from A0
-    /// up. They range from 0 at rest to 1: the key down, the damper clear of
+    /// Current travel of each key, its damper head and its hammer, from
+    /// the lowest key of this piano up. They range from 0 at rest to 1: the key down, the damper clear of
     /// its strings, the hammer against them.
     pub fn motion(&self) -> impl Iterator<Item = [f32; 3]> {
         self.courses.iter().map(Course::motion)
@@ -155,8 +198,8 @@ impl Piano {
         if velocity == 0 {
             return self.note_off(note);
         }
-        if (LOW..=HIGH).contains(&note) {
-            self.courses[(note - LOW) as usize].press(velocity.min(127), self.pedals.soft);
+        if (self.low..=HIGH).contains(&note) {
+            self.courses[(note - self.low) as usize].press(velocity.min(127), self.pedals.soft);
             self.idle = false;
             self.quiet = 0;
         }
@@ -169,8 +212,8 @@ impl Piano {
     /// MIDI Note Off, including how quickly the performer lets the key up.
     /// Use `note_off` when the controller does not report a release speed.
     pub fn note_off_with_velocity(&mut self, note: u8, velocity: u8) {
-        if (LOW..=HIGH).contains(&note) {
-            self.courses[(note - LOW) as usize].release(velocity.min(127));
+        if (self.low..=HIGH).contains(&note) {
+            self.courses[(note - self.low) as usize].release(velocity.min(127));
         }
     }
 
@@ -228,6 +271,7 @@ impl Piano {
     pub fn render(&mut self, buffer: &mut [[f32; 2]]) {
         if self.idle {
             buffer.fill([0.; 2]);
+            self.fade(buffer);
             return;
         }
         for output in buffer.iter_mut() {
@@ -258,9 +302,13 @@ impl Piano {
             }
             let [fl, fr] = self.board.front;
             let [sl, sr] = self.board.side;
+            // Every key hears the wires of all others across the bridge.
+            // Leaving out its own pull keeps the decay of a single note.
+            let common = (self.courses.iter()).map(|c| c.share * c.pull).sum::<f32>();
             for (index, course) in self.courses.iter_mut().enumerate() {
                 let [a, b] = course.weights;
                 let [c, d] = course.front_weights;
+                course.neighbours = course.share * (common - course.share * course.pull);
                 let load = course.step(
                     [
                         course.bridge.sample(&self.board.velocity),
@@ -320,6 +368,7 @@ impl Piano {
                 level.signum() * (level.abs().min(0.7) + excess / (1. + excess / 0.29))
             });
         }
+        self.fade(buffer);
         if self.quiet > 2 * RATE && !self.courses.iter().any(|c| c.held || c.captured) {
             let pedals = self.pedals;
             self.silence();
@@ -328,6 +377,27 @@ impl Piano {
             for c in &mut self.courses {
                 c.settle_damper(pedals.sustain);
             }
+        }
+    }
+
+    // Without this step, the last sample of a replaced piano would click.
+    fn fade(&mut self, buffer: &mut [[f32; 2]]) {
+        // `replace` marks a new instrument by leaving the remainder here.
+        if self.fading != [0.; 2] && self.replaced {
+            for frame in buffer.iter_mut() {
+                for (x, rest) in frame.iter_mut().zip(&mut self.fading) {
+                    *x += *rest;
+                    *rest *= 0.994;
+                }
+            }
+            if self.fading.iter().all(|x| x.abs() < 1e-6) {
+                self.replaced = false;
+            }
+        }
+        if !self.replaced
+            && let Some(&last) = buffer.last()
+        {
+            self.fading = last;
         }
     }
 }

@@ -93,9 +93,7 @@ def skeleton():
 
 # The ninth position is a small cup, distinct from the eight open ports.
 def port_layout():
-    return [xy3(u,v,r*SX) for u,v,r in [
-        (254,110,19.7),(284.5,194,17.4),(298,271,15.3),(313,369,15.1),
-        (325,452,14.6),(347,528,13.7),(381.7,596.5,13.5),(431,654,12.3)]]
+    return [xy3(u,v,r*SX) for u,v,r in MAKE['ports']]
 def soundboard_lip():
     return path((532,762),(454,750,333,668,268,536,20),
                 (246,494,233,465,250,410,12),(263,365,257,352,246,315,10),

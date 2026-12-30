@@ -4,7 +4,7 @@ use super::grand::{Angle, Lid, Portrait, Pose};
 use super::recording::{Recorder, Status};
 use super::window::{self, Event};
 use crate::input;
-use openps::{HIGH, LOW, Position, Settings};
+use openps::{HIGH, KEYS, LOW, Make, Position, Settings};
 use std::f64::consts::PI;
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -52,15 +52,17 @@ struct Layout {
     w: f64,
     h: f64,
     camera: Angle,
+    make: Make,
 }
 impl Layout {
-    fn new(width: f64, height: f64, camera: Angle) -> Self {
+    fn new(width: f64, height: f64, camera: Angle, make: Make) -> Self {
         let scale = (width / 1140.).min(height / 745.);
         Self {
             scale,
             w: width / scale,
             h: height / scale,
             camera,
+            make,
         }
     }
     fn cy(self) -> f64 {
@@ -86,6 +88,11 @@ impl Layout {
     }
     fn dial(self, i: usize) -> (f64, f64) {
         (self.w - 209., self.cy() - 138. + i as f64 * 92.)
+    }
+    /// Two rows of two buttons, in the order of `Make::ALL`.
+    fn makes(self) -> [(f64, f64); 4] {
+        let y = self.cy() - 116.;
+        [(50., y), (164., y), (50., y + 31.), (164., y + 31.)]
     }
     fn angle(self) -> f64 {
         self.cy() - 28.
@@ -129,12 +136,14 @@ impl Layout {
                 (size, (center + 12. * size).min(bottom - 258. * size))
             }
         };
-        Portrait::new(self.camera, (self.w / 2. + 4., y), scale)
+        Portrait::new(self.make, self.camera, (self.w / 2. + 4., y), scale)
     }
     fn keys(self) -> impl Iterator<Item = (u8, f64, f64, f64)> {
-        let step = (self.w - 48.) / 52.;
+        let range = self.make.low()..=HIGH;
+        let naturals = range.clone().filter(|&n| !black(n)).count();
+        let step = (self.w - 48.) / naturals as f64;
         let mut i = 0;
-        (LOW..=HIGH).map(move |n| {
+        range.map(move |n| {
             let x = 24. + i as f64 * step;
             if black(n) {
                 (n, x - 0.317 * step, step * 0.634, 93.)
@@ -301,6 +310,11 @@ enum Drag {
 
 const STANDARD_PITCH: f64 = 440.;
 
+fn whole_hertz(hz: f64) -> f64 {
+    hz.round()
+        .clamp(openps::LOWEST_A4.into(), openps::HIGHEST_A4.into())
+}
+
 fn saved_path(name: &str) -> Option<std::path::PathBuf> {
     let (base, folder) = if cfg!(windows) {
         ("APPDATA", "openPS")
@@ -331,10 +345,9 @@ pub struct Ui {
     last: u8,
     drag: Drag,
     mouse: Option<u8>,
-    held: [bool; 88],
+    held: [bool; KEYS],
     pose: Pose,
     lid: Lid,
-    settled: u8, // ticks until the frames of the lid are freed
     pitch: f64,
     pub tuner: std::sync::Arc<super::Tuner>,
     key_notes: [Option<u8>; 18],
@@ -346,6 +359,7 @@ pub struct Ui {
     recorder: Recorder,
     player: super::player::Controller,
     hover: bool,
+    remember: bool,
 }
 
 impl Ui {
@@ -354,19 +368,19 @@ impl Ui {
             recorder,
             player,
             hover: false,
+            remember: true,
             devices: Some(0),
             settings: super::play_settings(),
-            layout: Layout::new(1140., 745., Angle::Side),
+            layout: Layout::new(1140., 745., Angle::Side, Make::default()),
             base: 60,
             velocity: VELOCITY,
             curve: 0,
             last: 0,
             drag: Drag::None,
             mouse: None,
-            held: [false; 88],
+            held: [false; KEYS],
             pose: Pose::REST,
             lid: Lid::at(super::play_settings().lid),
-            settled: 0,
             pitch: STANDARD_PITCH,
             tuner: super::Tuner::new(),
             key_notes: [None; 18],
@@ -386,23 +400,38 @@ impl Ui {
         input::set_curve(self.curve);
     }
 
-    /// Restore the saved concert pitch before playback starts.
-    pub fn load_pitch(&mut self) {
-        let saved = saved_path("concert-pitch")
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| s.trim().parse().ok());
-        if let Some(hz) = saved {
-            self.set_pitch(hz);
+    /// Restore the saved piano and concert pitch before playback starts.
+    pub fn load_piano(&mut self) {
+        let saved = |name| saved_path(name).and_then(|p| std::fs::read_to_string(p).ok());
+        if let Some(make) = saved("piano").and_then(|s| Make::named(s.trim())) {
+            self.layout.make = make;
+        }
+        if let Some(hz) = saved("concert-pitch").and_then(|s| s.trim().parse().ok()) {
+            self.pitch = whole_hertz(hz);
+        }
+    }
+    pub fn piano(&self) -> openps::Piano {
+        openps::Piano::of(self.layout.make, self.pitch as f32)
+    }
+    fn choose(&mut self, make: Make) {
+        if make == self.layout.make {
+            return;
+        }
+        self.blur();
+        self.layout.make = make;
+        self.tuner.change(make, self.pitch as f32);
+        if self.remember
+            && let Err(err) = save("piano", make.name())
+        {
+            eprintln!("Could not save the choice of piano: {err}");
         }
     }
     /// A4 in whole hertz. Ringing strings glide to the new pitch.
     fn set_pitch(&mut self, hz: f64) {
-        let hz = hz
-            .round()
-            .clamp(openps::LOWEST_A4.into(), openps::HIGHEST_A4.into());
+        let hz = whole_hertz(hz);
         if hz != self.pitch {
             self.pitch = hz;
-            self.tuner.request(hz as f32);
+            self.tuner.request(self.layout.make, hz as f32);
         }
     }
     fn save_pitch(&self) {
@@ -419,7 +448,7 @@ impl Ui {
                 width,
                 height,
             } => {
-                self.layout = Layout::new(width, height, self.layout.camera);
+                self.layout = Layout::new(width, height, self.layout.camera, self.layout.make);
                 let scale = self.layout.scale;
                 canvas.group([scale, 0., 0., scale, 0., 0.], || self.draw(canvas));
             }
@@ -441,7 +470,7 @@ impl Ui {
                 let pedals = PEDALS.map(|(cc, _, _)| input::pedal_value(cc));
                 let last = input::last_strike();
                 self.tuner.collect();
-                let motion: [[f64; 3]; 88] = std::array::from_fn(super::motion);
+                let motion: [[f64; 3]; KEYS] = std::array::from_fn(super::motion);
                 let target = Pose {
                     held,
                     keys: motion.map(|m| m[0]),
@@ -450,14 +479,6 @@ impl Ui {
                     pedals: pedals.map(|v| f64::from(v) / 127.),
                 };
                 let lid = self.lid.follow(self.settings.lid);
-                if lid && self.lid == Lid::at(self.settings.lid) {
-                    self.settled = 40;
-                } else if self.settled > 0 {
-                    self.settled -= 1;
-                    if self.settled == 0 {
-                        Portrait::forget_motion();
-                    }
-                }
                 let moving = lid || self.pose != target;
                 self.pose.follow(&target);
                 if self.recorder.tick()
@@ -562,7 +583,7 @@ impl Ui {
         if let Some(i) = CODES.iter().position(|&c| c == code) {
             if down {
                 let n = self.base + i as u8;
-                if (LOW..=HIGH).contains(&n) {
+                if (self.layout.make.low()..=HIGH).contains(&n) {
                     input::key(n, self.velocity);
                     self.key_notes[i] = Some(n);
                 }
@@ -667,6 +688,11 @@ impl Ui {
                 self.panic();
             }
             return;
+        }
+        for (make, (left, top)) in Make::ALL.into_iter().zip(l.makes()) {
+            if (left..left + 111.).contains(&x) && (top..top + 26.).contains(&y) {
+                return self.choose(make);
+            }
         }
         if (l.angle()..l.angle() + 34.).contains(&y) && (50.0..275.0).contains(&x) {
             self.layout.camera = ANGLES[((x - 50.) / 75.) as usize].0;
@@ -793,9 +819,12 @@ impl Ui {
         c.circle(w - 40., 33., 9.5, BAR);
         c.text("?", (w - 40., 38.), 14., Bold, Center, WHITE);
         let cy = l.cy();
-        c.text("Y A M A H A", (51., cy - 151.), 13., Bold, Left, GOLD);
-        c.text("CFX", (47., cy - 93.), 68., Normal, Left, WHITE);
-        c.text("Concert Grand", (50., cy - 68.), 20., Normal, Left, WHITE);
+        let [maker, model] = l.make.title();
+        c.text(maker, (51., cy - 164.), 14., Bold, Left, GOLD);
+        c.text(model, (49., cy - 128.), 36., Normal, Left, WHITE);
+        for (make, at) in Make::ALL.into_iter().zip(l.makes()) {
+            option_button(c, at, [111., 26.], make.title()[0], l.make == make);
+        }
         c.text(
             "Camera angle",
             (51., l.angle() - 10.),
@@ -808,7 +837,7 @@ impl Ui {
             option_button(
                 c,
                 (50. + 75. * i as f64, l.angle()),
-                69.,
+                [69., 34.],
                 label,
                 l.camera == angle,
             );
@@ -849,7 +878,7 @@ impl Ui {
             option_button(
                 c,
                 (50. + 56.25 * i as f64, y),
-                50.25,
+                [50.25, 34.],
                 label,
                 self.settings.position == position,
             );
@@ -1206,8 +1235,12 @@ impl Ui {
                         mix(0x555759, GOLD, lit),
                     );
                 } else {
-                    let key = mix(0xeceae3, GOLD, lit);
-                    let face = mix(0xaba99f, 0xa87f4a, lit);
+                    // The naturals below A0 are black on the Imperial.
+                    let below = n < 21;
+                    let color = if below { 0x2b2c2f } else { 0xeceae3 };
+                    let key = mix(color, GOLD, lit);
+                    let face = mix(if below { 0x17181a } else { 0xaba99f }, 0xa87f4a, lit);
+                    let shadow = if below { 0x111213 } else { 0xb3aa98 };
                     c.round(x + 0.55, y, w - 1.05, h, 2.5, face);
                     // The surface covers more of the front as it goes down.
                     let surface = h - 11. + 8.5 * dip;
@@ -1218,7 +1251,7 @@ impl Ui {
                             y + j as f64,
                             w - 1.05,
                             1.,
-                            mix(0xb3aa98, key, j as f64 / 14.),
+                            mix(shadow, key, j as f64 / 14.),
                         );
                     }
                     // Its neighbours now stand above it and cast a shadow.
@@ -1230,20 +1263,18 @@ impl Ui {
                         }
                     }
                 }
-                if !shade {
-                    if n % 12 == 0 {
-                        c.text(
-                            &format!("C{}", n / 12 - 1),
-                            (x + w * 0.5, b - 18. + 5. * dip),
-                            10.,
-                            Normal,
-                            Center,
-                            0x6b685f,
-                        );
-                    }
+                if !shade && n % 12 == 0 {
+                    c.text(
+                        &format!("C{}", n / 12 - 1),
+                        (x + w * 0.5, b - 18. + 5. * dip),
+                        10.,
+                        Normal,
+                        Center,
+                        if n < 21 { 0xa6a9a9 } else { 0x6b685f },
+                    );
                 }
                 if let Some(&label) = LABELS.get(n.wrapping_sub(self.base) as usize) {
-                    let ink = if shade { 0xe2e1dc } else { 0x3c3d3c };
+                    let ink = if shade || n < 21 { 0xe2e1dc } else { 0x3c3d3c };
                     c.text(
                         &window::legend(label),
                         (x + w * 0.5, b - if shade { 21. } else { 37. } + 5. * dip),
@@ -1367,19 +1398,27 @@ impl Ui {
     }
 }
 
-fn option_button(c: &Canvas, (x, y): (f64, f64), width: f64, label: &str, active: bool) {
-    c.round(x, y, width, 34., 6., if active { 0x9a805b } else { EDGE });
+fn option_button(c: &Canvas, (x, y): (f64, f64), size: [f64; 2], label: &str, active: bool) {
+    let [width, height] = size;
+    c.round(
+        x,
+        y,
+        width,
+        height,
+        6.,
+        if active { 0x9a805b } else { EDGE },
+    );
     c.round(
         x + 1.,
         y + 1.,
         width - 2.,
-        32.,
+        height - 2.,
         5.,
         if active { 0x332f28 } else { 0x212425 },
     );
     c.text(
         label,
-        (x + width / 2., y + 22.),
+        (x + width / 2., y + height / 2. + 5.),
         13.,
         Normal,
         Center,
@@ -1464,7 +1503,7 @@ mod tests {
         advance(&mut ui);
         assert!(!ui.player.playing && !ui.held[(60 - LOW) as usize] && ui.pedals[2] == 0);
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.)] {
-            let l = Layout::new(width, height, ui.layout.camera);
+            let l = Layout::new(width, height, ui.layout.camera, Make::Yamaha);
             ui.layout = l;
             let y = l.rail() * l.scale;
             let (a, b) = l.timeline();
@@ -1496,7 +1535,7 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            let l = Layout::new(width, height, Angle::Side);
+            let l = Layout::new(width, height, Angle::Side, Make::Yamaha);
             ui.layout = l;
             let (sustain, w) = l.pedal(2);
             assert!(l.record() > sustain + w && l.record() + 207. < l.w - 141.);
@@ -1526,7 +1565,7 @@ mod tests {
         let _host = input::TEST_HOST.lock().unwrap();
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
             let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
-            let l = Layout::new(width, height, Angle::Side);
+            let l = Layout::new(width, height, Angle::Side, Make::Yamaha);
             ui.layout = l;
             assert_eq!(ui.layout.camera, Angle::Side);
             assert!(l.angle() + 34. < l.lid() && l.lid() + 54. < l.pickup());
@@ -1606,11 +1645,36 @@ mod tests {
     }
 
     #[test]
+    fn every_piano_has_a_button_and_its_own_keys() {
+        let _host = input::TEST_HOST.lock().unwrap();
+        for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
+            let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
+            ui.remember = false;
+            ui.layout = Layout::new(width, height, Angle::Side, Make::Yamaha);
+            let mut piano = openps::Piano::new();
+            for (i, make) in Make::ALL.into_iter().enumerate().rev() {
+                let l = ui.layout;
+                let (x, y) = l.makes()[i];
+                assert!(y > 65. && y + 26. < l.angle() - 20.);
+                ui.handle(Event::Down((x + 55.) * l.scale, (y + 13.) * l.scale));
+                assert!(ui.layout.make == make && ui.drag == Drag::None);
+                ui.tuner.apply(&mut piano);
+                assert_eq!(piano.make(), make);
+                let keys: Vec<_> = ui.layout.keys().collect();
+                assert_eq!((keys.len(), keys[0].0), (make.keys(), make.low()));
+                let end = keys.last().unwrap();
+                assert!((end.1 + end.2 - (l.w - 24.)).abs() < 1e-6);
+                ui.tuner.collect();
+            }
+        }
+    }
+
+    #[test]
     fn position_buttons_keep_the_lid_setting_at_every_size() {
         let _host = input::TEST_HOST.lock().unwrap();
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
             let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
-            ui.layout = Layout::new(width, height, Angle::Side);
+            ui.layout = Layout::new(width, height, Angle::Side, Make::Yamaha);
             let l = ui.layout;
             assert!(l.pickup() + 34. < l.strip() - 36.);
             for (i, (position, _)) in POSITIONS.into_iter().enumerate().rev() {
@@ -1628,7 +1692,7 @@ mod tests {
         let _host = input::TEST_HOST.lock().unwrap();
         let mut ui = Ui::new(Recorder::new(None).0, super::super::player::pair().0);
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
-            ui.layout = Layout::new(width, height, Angle::Front);
+            ui.layout = Layout::new(width, height, Angle::Front, Make::Yamaha);
             let (l, map) = (ui.layout, ui.layout.map());
             let [_, top, _, tall] = map.frame();
             assert!(top > 65. + 34. && top + tall + 10. < l.rail() - 27.);
@@ -1654,7 +1718,7 @@ mod tests {
     #[test]
     fn all_keys_have_distinct_click_targets_at_each_size() {
         for (width, height) in [(880., 540.), (1140., 745.), (1600., 900.), (1000., 890.)] {
-            let l = Layout::new(width, height, Angle::Side);
+            let l = Layout::new(width, height, Angle::Side, Make::Yamaha);
             for (n, x, w, h) in l.keys() {
                 let hit = l.hit(x + w / 2., l.keyboard() + h - 4.);
                 assert_eq!(hit.map(|a| a.0), Some(n));

@@ -1,6 +1,6 @@
 # Progress and listening notes
 
-The goal is a playable acoustic concert grand made entirely with physical modeling. The reference is a Yamaha CFX. The current deliverable is the macOS standalone app. The Rust engine also renders offline. DAW integration and Windows and Linux hosts are still open.
+The goal is a playable acoustic concert grand made entirely with physical modeling. The reference is a Yamaha CFX. The current deliverables are the standalone apps for macOS and Windows. The Rust engine also renders offline. DAW integration and a Linux host are still open.
 
 ## What changed
 
@@ -128,3 +128,9 @@ The app now starts at the Player position with the firmest felt setting. The con
 The [piano view](../README.md#piano-artwork) now shows the same grand with the lid shut, on the short prop or fully open. Both keyboards show held notes. Visible sections of the corresponding strings light up when the lid is raised.
 
 With Player, open lid, Room at 38% and hardest felt, a release timing run met all 375 block deadlines for each of the 8-, 20- and 40-note chords. Three blocks ran late in the simultaneous 88-key stress test. The native silent callback test recorded 9,216 frames. No physical MIDI device was connected for the test.
+
+## Four pianos and a live view
+
+The app now has a Steinway D-274, a Yamaha CFX, a Fazioli F278 and a Bösendorfer 290 Imperial with 97 keys. Held strings answer other notes through the bridge. The rendered pictures are gone. The app draws 3D models with OpenGL, from the same three cameras.
+
+On a Windows 11 laptop with a Radeon RX 7600S, 136 tests passed. A picture 1300 pixels wide took 7 to 11 ms. The macOS version compiles, but the live view has not run on a Mac yet.

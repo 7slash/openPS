@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  <strong>A physically simulated (no samples) concert grand for macOS, written in Rust.</strong>
+  <strong>Four physically simulated concert grands for macOS and Windows, written in Rust. No samples.</strong>
 </p>
 
 > [!IMPORTANT]
@@ -24,14 +24,14 @@
 </p>
 
 <p align="center">
-  <img src="docs/openps-front.png" width="100%" alt="openPS playing a chord in Front mode with the lid open and the active keys and strings illuminated">
+  <img src="docs/pianos.png" width="100%" alt="The four pianos of openPS from the side with the lid open and a chord held: Steinway D-274, Yamaha CFX, Fazioli F278 and Bösendorfer 290 Imperial">
 </p>
 
-Play an 88-key grand with a MIDI controller, your computer keyboard, or the on-screen keys. Watch the strings respond to each note, switch listening positions mid-chord, and record the result as a 24-bit stereo WAV.
+Switch between a Steinway D-274, a Yamaha CFX, a Fazioli F278 and a Bösendorfer 290 Imperial with its 97 keys. Play them with a MIDI controller, your computer keyboard, or the on-screen keys. Watch the strings respond to each note, switch listening positions mid-chord, and record the result as a 24-bit stereo WAV.
 
 ## Quick start
 
-The standalone app runs on **macOS 11 or later**. Install the Apple Command Line Tools and a current stable Rust toolchain. Once those are installed, Cargo can build openPS offline with no third-party crates.
+The standalone app runs on **macOS 11 or later** and on **64-bit Windows 10 version 1703 or later**. It needs a graphics driver with OpenGL 3.3. Install a current stable Rust toolchain, and on a Mac also the Apple Command Line Tools. Once those are installed, Cargo can build openPS offline with no third-party crates.
 
 ```sh
 git clone https://github.com/7slash/openPS.git
@@ -45,13 +45,14 @@ cargo run --release --offline
 
 | Control | How to get started |
 | --- | --- |
+| [Piano](docs/playing.md#four-pianos) | Choose one of the four pianos on the left. Each has its own sound and its own 3D model. |
 | [MIDI controller](docs/playing.md#adjust-a-sensitive-midi-keyboard) | Plug in a keyboard at any time. Use **MIDI curve** to match the response to your touch. |
 | [On-screen keys](docs/playing.md#camera-angle) | Choose **Front** to play directly on the piano. Choose **Side** to see the keyboard shortcuts. |
 | [Listening position](docs/playing.md#listening-position) | Switch between **Player**, **Strings** and **Hall**. Set **Room** to zero to hear the instrument on its own. |
 
 ### Play a MIDI file
 
-Drop a `.mid` or `.midi` file onto the window or press <kbd>⌘</kbd> + <kbd>O</kbd>. Play along, seek through the performance, or change the tempo without changing pitch. [Playback controls and supported files](docs/playing.md#play-a-midi-file)
+Drop a `.mid` or `.midi` file onto the window or press <kbd>⌘</kbd> + <kbd>O</kbd>, or <kbd>Ctrl</kbd> + <kbd>O</kbd> on Windows. Play along, seek through the performance, or change the tempo without changing pitch. [Playback controls and supported files](docs/playing.md#play-a-midi-file)
 
 ### Record a take
 
@@ -114,7 +115,9 @@ openPS builds every note in real time, from the first touch of felt on steel to 
 </table>
 <!-- End physical modeling -->
 
-The first voicing takes the 2022 Yamaha CFX as its reference. The dimensions, masses, losses and acoustic response are estimates. The [model notes](docs/model.md) explain the equations, measurements and limits of the simulation.
+You can also hear it without the pedal. Hold G silently and strike the C below it. The open G string answers and keeps ringing after you release the C.
+
+The 2022 Yamaha CFX is the reference. The [other three pianos](docs/model.md#four-pianos) have their own strings, hammers, soundboard and voicing. The dimensions, masses, losses and acoustic response are estimates. The [model notes](docs/model.md) explain the equations, measurements and limits of the simulation.
 
 ## Build and test
 
@@ -133,11 +136,11 @@ cargo test --offline
 cargo run --release --offline -- --concert december-light.wav
 ```
 
-See the [developer guide](docs/development.md) for packaging, additional scores, diagnostics and audio device tests. DAW plug-ins and desktop apps for Windows and Linux are still future work.
+See the [developer guide](docs/development.md) for packaging, additional scores, diagnostics and audio device tests. DAW plug-ins and a desktop app for Linux are still future work.
 
 ### Piano artwork
 
-The app includes six views of the same [concert grand](art/cfx/README.md), modeled in SolidCraft and rendered in Blender. Each view maps the keys and visible sections of each wire to the live performance. The artwork ships with the source, so you only need those tools to [rebuild the views](docs/development.md#piano-artwork).
+The app draws each [concert grand](art/cfx/README.md) live as a 3D model, from three fixed cameras. Keys, hammers, dampers, pedals, lid and strings follow the performance. Blender computed the light once, and it is stored in the models. The finished models ship with the source, about 260 MB in `models`, so you only need Blender to [rebuild them](docs/development.md#piano-artwork).
 
 ## Documentation
 

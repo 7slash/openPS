@@ -1,12 +1,13 @@
 """Speaking lengths and tuning hardware, in the exact courses used for CAD."""
 for (nm,a,b,r,k),pin in zip(scale['wires'],scale['pins']):
     d=(V(b)-V(a)).normalized()
-    groupname='Bass strings' if k<=21 else 'Plain wire'
-    if k<=21:
+    groupname='Bass strings' if k<WOUND else 'Plain wire'
+    fine=8 if os.getenv('LIVE') else 20
+    if k<WOUND:
         wire_piece(nm,a,V(a)+d*43,.605,'steel',groupname)
-        wire_piece(nm,V(a)+d*43,V(b)-d*24,r,'copper',groupname,24)
+        wire_piece(nm,V(a)+d*43,V(b)-d*24,r,'copper',groupname,fine+4)
         wire_piece(nm,V(b)-d*24,b,.60,'steel',groupname)
-    else:wire_piece(nm,a,b,r,'steel',groupname)
+    else:wire_piece(nm,a,b,r,'steel',groupname,fine)
     x,y,z=pin
     spin(pin,Z,[(0,3.27),(9,3.27),(10,3.36),(16,3.36),(17,3.14),(24,3.14)],'steel','Tuning pins',12)
     wire_piece(nm,(x,y,866),a,.55,'steel','Tuning pins')
@@ -29,7 +30,7 @@ def damper(i,x,y,z,s,w,l):
         k=len(ring)
         vs=[(x+s*q+u,y+q,z+v) for q in (near,far) for u,v in ring]
         fs=[tuple(range(k)),tuple(range(k,2*k))[::-1]]+[(a,a+k,(a+1)%k+k,(a+1)%k) for a in range(k)]
-        o=mesh('Damper_%03d_%s'%(i+21,tag),vs,fs,mat,'Dampers',bev,bev>0)
+        o=mesh('Damper_%03d_%s'%(i+FIRST,tag),vs,fs,mat,'Dampers',bev,bev>0)
         bm=bmesh.new();bm.from_mesh(o.data);bmesh.ops.recalc_face_normals(bm,faces=bm.faces[:]);bm.to_mesh(o.data);bm.free()
     # One block of felt at each end, and nothing between them.
     part('felt',half,notch,'damper felt',0,-l+.5,-l*.30)
@@ -50,10 +51,10 @@ def damper(i,x,y,z,s,w,l):
     k=len(side)
     vs=[(x+s*q+u*w,y+q,z+v) for u in (-1,1) for q,v in side]
     fs=[tuple(range(k)),tuple(range(k,2*k))[::-1]]+[(a,a+k,(a+1)%k+k,(a+1)%k) for a in range(k)]
-    o=mesh('Damper_%03d_head'%(i+21),vs,fs,'damper lacquer','Dampers',1.1)
+    o=mesh('Damper_%03d_head'%(i+FIRST),vs,fs,'damper lacquer','Dampers',1.1)
     bm=bmesh.new();bm.from_mesh(o.data);bmesh.ops.recalc_face_normals(bm,faces=bm.faces[:]);bm.to_mesh(o.data);bm.free()
 for i,h in enumerate(layout['damper_heads']):damper(i,*h)
-for label,seq in [('Bass saddle',runs[:8]),('Wound bridge',runs[8:22]),('Long bridge',runs[22:])]:
+for label,seq in [('Bass saddle',runs[:SINGLES]),('Wound bridge',runs[SINGLES:WOUND]),('Long bridge',runs[WOUND:])]:
     for dz,w,h,mat in [(-34,31,32,'spruce'),(-12,27,17,'umber'),(-3.8,25,4.6,'graphite')]:
         if label=='Bass saddle' and mat=='graphite':
             mat='umber'
@@ -70,7 +71,7 @@ for (nm,a,b,r,k),pin in zip(scale['wires'],scale['pins']):
     head=V(b)-d*8
     for pt in (head,head+d*11):
         cyl(pt-V((1.15,0,8)),pt+V((.6,0,4.2)),1.12,'plated pin','Bridge pins',10,.38)
-    if k<22:
+    if k<WOUND:
         coils=('Winding terminations','copper')
         first=len(batches[coils][1])
         for j in range(11):
@@ -82,21 +83,21 @@ for (nm,a,b,r,k),pin in zip(scale['wires'],scale['pins']):
     torus((vx,vy,vz+1.2),Z,4,.46,'gold edge','Pin bushings',12,5)
     cyl((vx,vy,vz+28),(vx,vy,vz+28.45),2.1,'nickel','Pin bushings',9)
 # Velvet braid, speaking bridges and the curved agraffe row sit in layers.
-for a,b in [(0,8),(8,22),(22,49),(49,67),(67,88)]:
+for a,b in BANKS:
     seq=runs[a:b]
     termination=[]; agraffe=[]
     for (x,y,z),(u,v,w),num in seq:
         d=(V((u,v,w))-V((x,y,z))).normalized()
-        p=V((u,v,w))+d*(29 if a==0 else 53 if a==8 else 45 if a<46 else 34)
+        p=V((u,v,w))+d*(29 if a==0 else 53 if a==SINGLES else 45 if a==WOUND else 34)
         termination.append(p-V((0,0,7.3)))
         q=V((x,y,z))+d*12
         agraffe.append(q-V((0,0,6)))
         cuboid(q-V((0,0,3.3)),(10.8,8.8,4.9),'gold edge','Agraffes')
         cyl((q.x,q.y,845),(q.x,q.y,z-5),2.8,'fine brass','Agraffes',12)
-    if a>=22:
+    if a>=WOUND:
         rail(termination,15.2,7,'felt','Duplex felt')
         rail([p-V((0,0,7)) for p in termination],22,9,'plate','Duplex bearings')
     rail(agraffe,8,6,'bronze','Agraffes')
 for i in (0,7,8,11,15,20,21,22,27,33,39,46,52,58,63,68,75,81,87):
-    m=V(runs[i][1])
+    m=V(runs[i+MORE][1])
     cyl(m+V((0,0,1)),m+V((0,0,6)),2.35,'plated pin','Bridge pins',12,.75)

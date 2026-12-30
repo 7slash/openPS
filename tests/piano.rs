@@ -1,4 +1,4 @@
-use openps::{HIGH, LOW, Piano, Position, RATE, Settings};
+use openps::{HIGH, Make, Piano, Position, RATE, Settings};
 
 fn play(p: &mut Piano, frames: usize) -> Vec<[f32; 2]> {
     let mut buf = vec![[0.; 2]; frames];
@@ -24,7 +24,7 @@ fn every_key_has_a_finite_audible_response() {
     p.note_on(20, 80);
     p.note_on(109, 80);
     assert_eq!(power(&play(&mut p, 256)), 0.);
-    for key in LOW..=HIGH {
+    for key in 21..=HIGH {
         p.silence();
         p.note_on(key, 84);
         let signal = play(&mut p, RATE / 10);
@@ -736,7 +736,7 @@ fn close_treble_does_not_drop_out_over_a_short_run() {
 fn adjacent_keys_have_consistent_attack_levels() {
     let mut piano = Piano::new();
     let mut previous: Option<f32> = None;
-    for note in LOW..=HIGH {
+    for note in 21..=HIGH {
         piano.silence();
         piano.note_on(note, 70);
         let signal = play(&mut piano, RATE / 10);
@@ -978,4 +978,144 @@ fn walking_around_a_ringing_piano_neither_clicks_nor_bends_the_pitch() {
     };
     let bent = 220. * (1_f32 / 36.).exp2();
     assert!(level(&moving, 220.) - level(&moving, bent) > 20.);
+}
+
+#[test]
+fn every_piano_plays_all_of_its_keys_and_settles() {
+    for make in Make::ALL {
+        let mut piano = Piano::of(make, 440.);
+        assert_eq!(piano.motion().count(), make.keys());
+        for note in make.low()..=HIGH {
+            piano.silence();
+            piano.note_on(note, 100);
+            let mut out = vec![[0.; 2]; RATE / 5];
+            piano.render(&mut out);
+            let peak = out.iter().flatten().fold(0_f32, |a, x| a.max(x.abs()));
+            assert!(
+                (0.02..0.95).contains(&peak),
+                "{make:?}, note {note}: {peak}"
+            );
+        }
+        // The keys below the lowest one do nothing.
+        piano.silence();
+        piano.note_on(make.low() - 1, 100);
+        let mut out = vec![[1.; 2]; 64];
+        piano.render(&mut out);
+        assert!(out.iter().flatten().all(|&x| x == 0.));
+    }
+}
+
+#[test]
+fn all_pianos_are_in_tune_and_equally_loud() {
+    let level = |make| {
+        let mut sum = 0.;
+        for note in [28, 36, 43, 50, 57, 64, 71, 78, 85] {
+            let mut piano = Piano::of(make, 440.);
+            piano.note_on(note, 80);
+            let mut out = vec![[0.; 2]; RATE / 2];
+            piano.render(&mut out);
+            sum += out.iter().flatten().map(|x| x * x).sum::<f32>();
+        }
+        10. * sum.log10()
+    };
+    let reference = level(Make::Yamaha);
+    for make in Make::ALL {
+        let difference = level(make) - reference;
+        assert!(difference.abs() < 2., "{make:?}: {difference} dB");
+        let mut piano = Piano::of(make, 440.);
+        piano.note_on(69, 80);
+        let mut out = vec![[0.; 2]; 2 * RATE];
+        piano.render(&mut out);
+        let power = |hertz: f32| {
+            let (mut re, mut im) = (0., 0.);
+            for (i, x) in out[RATE / 2..].iter().enumerate() {
+                let phase = std::f64::consts::TAU * f64::from(hertz) * i as f64 / RATE as f64;
+                re += f64::from(x[0]) * phase.cos();
+                im += f64::from(x[0]) * phase.sin();
+            }
+            re.hypot(im)
+        };
+        let best = (-20..=20)
+            .map(|k| 440. + k as f32 / 10.)
+            .max_by(|&a, &b| power(a).total_cmp(&power(b)))
+            .unwrap();
+        assert!((best - 440.).abs() < 1.2, "{make:?}: {best} Hz");
+    }
+}
+
+#[test]
+fn changing_the_piano_neither_clicks_nor_leaves_the_old_sound() {
+    let mut piano = Piano::of(Make::Steinway, 440.);
+    piano.pedal(64, 127);
+    for note in [40, 52, 64, 71] {
+        piano.note_on(note, 100);
+    }
+    let mut before = vec![[0.; 2]; RATE / 2];
+    piano.render(&mut before);
+    let step = |frames: &[[f32; 2]]| {
+        frames
+            .windows(2)
+            .flat_map(|w| [w[1][0] - w[0][0], w[1][1] - w[0][1]])
+            .fold(0_f32, |a, x| a.max(x.abs()))
+    };
+    let usual = step(&before[RATE / 4..]);
+    let mut next = Piano::of(Make::Boesendorfer, 440.);
+    piano.replace(&mut next);
+    assert_eq!(piano.make(), Make::Boesendorfer);
+    assert_eq!(next.make(), Make::Steinway);
+    let mut after = vec![[0.; 2]; RATE / 4];
+    piano.render(&mut after);
+    let mut seam = vec![*before.last().unwrap()];
+    seam.extend_from_slice(&after);
+    assert!(step(&seam) < 1.2 * usual, "{} {usual}", step(&seam));
+    let rest = after[RATE / 10..].iter().flatten().map(|x| x.abs());
+    assert!(rest.fold(0., f32::max) < 1e-3);
+    // The pedal is still down: a short note keeps ringing.
+    piano.note_on(16, 100);
+    piano.render(&mut after);
+    piano.note_off(16);
+    let mut tail = vec![[0.; 2]; RATE];
+    piano.render(&mut tail);
+    assert!(tail[RATE / 2..].iter().flatten().any(|x| x.abs() > 0.02));
+}
+
+#[test]
+fn a_held_key_rings_on_after_a_related_lower_note() {
+    // Remove both notes on their own, leaving what one adds to the other.
+    let resonance = |make: Make, low: u8, held: u8| {
+        let take = |held: Option<u8>, low: Option<u8>| {
+            let mut p = Piano::of(make, 440.);
+            if let Some(key) = held {
+                p.note_on(key, 1);
+            }
+            play(&mut p, RATE / 2);
+            if let Some(key) = low {
+                p.note_on(key, 90);
+            }
+            let sounding = power(&play(&mut p, RATE / 2));
+            if let Some(key) = low {
+                p.note_off(key);
+            }
+            play(&mut p, RATE * 3 / 10);
+            (play(&mut p, RATE * 7 / 10), sounding)
+        };
+        let (both, _) = take(Some(held), Some(low));
+        let (above, _) = take(Some(held), None);
+        let (below, sounding) = take(None, Some(low));
+        let rest: Vec<_> = (both.iter().zip(&above).zip(&below))
+            .map(|((x, a), b)| [x[0] - a[0] - b[0], x[1] - a[1] - b[1]])
+            .collect();
+        10. * (power(&rest) / sounding).log10()
+    };
+    for make in Make::ALL {
+        let [fifth, octave, stranger] =
+            [(36, 55), (48, 60), (48, 61)].map(|(low, held)| resonance(make, low, held));
+        assert!(fifth > -34., "{}: fifth {fifth}", make.name());
+        assert!(octave > -36., "{}: octave {octave}", make.name());
+        assert!(
+            stranger < octave - 20.,
+            "{}: {stranger} against {octave}",
+            make.name()
+        );
+    }
 }

@@ -37,7 +37,6 @@ thread_local! {
     static SURFACE: RefCell<Option<Surface>> = const { RefCell::new(None) };
     static CHOOSE: Cell<bool> = const { Cell::new(false) };
     static DIRTY: Cell<bool> = const { Cell::new(true) };
-    static RESIZING: Cell<bool> = const { Cell::new(false) };
     static PRESSED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -483,7 +482,7 @@ fn render<T>(
         }
         let surface = slot.as_ref().ok_or("No drawing surface")?;
         let scale = f64::from(dpi) / 96.;
-        surface.draw(RESIZING.get(), |canvas| {
+        surface.draw(|canvas| {
             canvas.group([scale, 0., 0., scale, 0., 0.], || {
                 dispatch(Event::Draw {
                     canvas,
@@ -673,12 +672,6 @@ unsafe extern "system" fn procedure(
                 // SAFETY: our own live window.
                 unsafe { InvalidateRect(window, null(), 0) };
             }
-        }
-        0x0231 => RESIZING.set(true), // WM_ENTERSIZEMOVE
-        0x0232 => {
-            // WM_EXITSIZEMOVE. Rebuild the portrait at its final resolution.
-            RESIZING.set(false);
-            redraw();
         }
         // SAFETY: WM_SIZE for our own live window. Redraw all of it.
         0x0005 => unsafe {

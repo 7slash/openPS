@@ -20,7 +20,7 @@ bell=bell[:bend+1]+apron[::-1]
 def hitch_bank():
     left=[]
     right=[]
-    for k in range(22,45):
+    for k in range(WOUND,WOUND+23):
         a,b,_=runs[k]
         d=[(j-i)/dist(a,b) for i,j in zip(a,b)]
         p=[b[j]+d[j]*45 for j in (0,1)]
@@ -34,13 +34,13 @@ def hitches(k):
     a,b,num=runs[k]
     dx,dy,_=[(j-i)/dist(a,b) for i,j in zip(a,b)]
     for j in range(num):
-        along=(45 if k<46 else 39)+9.1*j
+        along=(45 if k<46+MORE else 39)+9.1*j
         across=(j-1)*3.5
         yield (b[0]+along*dx+across*dy,b[1]+along*dy-across*dx,2.15)
-table_drills=[pin for k in range(22,45) for pin in hitches(k)]
+table_drills=[pin for k in range(WOUND,WOUND+23) for pin in hitches(k)]
 table_plan=profile('Hitch_table',shelf,'XY',812,bores=table_drills)
 cmd('solid.extrude',**add('Hitch_table','plate',.65,'Harp'),sketch=table_plan,distance=36)
-bell_drills=[pin for k in range(45,88) for pin in hitches(k)]
+bell_drills=[pin for k in range(WOUND+23,KEYS) for pin in hitches(k)]
 # An inset ledge across the upper eye anchors the eight long singles.
 # The remaining copper wound strings fan out to a single curved hitch bank.
 ledge=path((91,111),(90,108,92,107,96,107,6),(143,102),
@@ -48,8 +48,10 @@ ledge=path((91,111),(90,108,92,107,96,107,6),(143,102),
            (139,147,137,149,129,149,6),(108,149),(100,149,99,146,97,139,6))
 bank=[(0,166,89),(5,187,101),(10,207,119),(16,228,153),
       (21,241,189),(26,253,233),(31,262,278),(36,270,326)]
-bass_drills=[xy3(102+3.65*i,98-.47*i,2.55) for i in range(8)]
-bass_drills.extend(xy3(*sample(bank,i),2.55) for i in range(37))
+bass_drills=[xy3(102+3.65*i,98-.47*i,2.55) for i in range(8)] if SINGLES==8 else \
+    [xy3(101+27.5*i/(SINGLES-1),99.5-3.6*i/(SINGLES-1)-4.4*(i%2),2.2) for i in range(SINGLES)]
+others=WIRES-SINGLES-3*(KEYS-WOUND)
+bass_drills.extend(xy3(*sample(bank,36*i/(others-1)),2.55) for i in range(others))
 bell_plan=profile('Bell_casting',bell,'XY',812,holes=[ledge],
                   bores=[xy3(u,v,4.65) for u,v in studs]+bell_drills+bass_drills)
 cmd('solid.extrude',**add('Bell_casting','plate',1.4,'Harp'),sketch=bell_plan,distance=42)

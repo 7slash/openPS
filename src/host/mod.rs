@@ -24,7 +24,7 @@ use crate::input;
 #[cfg(windows)]
 pub use window::{alert, attach_console};
 
-use openps::{Piano, Position, Settings, Strings};
+use openps::{KEYS, LOW, Make, Piano, Position, Settings, Strings};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -33,9 +33,10 @@ static CONTROLS: AtomicU64 = AtomicU64::new(0);
 static SPOT: AtomicU32 = AtomicU32::new(0);
 static PEAK: AtomicU32 = AtomicU32::new(0);
 // Travel of the key, damper and hammer in one byte each, for the view.
-static MOTION: [AtomicU32; 88] = [const { AtomicU32::new(0) }; 88];
+// Every piano counts from LOW. Keys that it does not have stay at rest.
+static MOTION: [AtomicU32; KEYS] = [const { AtomicU32::new(0) }; KEYS];
 // A blow lasts a few milliseconds. Keep its height until the view saw it.
-static BLOWS: [AtomicU8; 88] = [const { AtomicU8::new(0) }; 88];
+static BLOWS: [AtomicU8; KEYS] = [const { AtomicU8::new(0) }; KEYS];
 
 /// Travel of one key, its damper head and its hammer, each 0..=1.
 fn motion(index: usize) -> [f64; 3] {
@@ -44,11 +45,13 @@ fn motion(index: usize) -> [f64; 3] {
     [key, damper, hammer].map(|x| f64::from(x) / 255.)
 }
 
-/// Retuned strings on their way to the audio thread, and the old ones back.
+/// Another piano or retuned strings on their way to the audio thread, and the old ones back.
 /// Neither side ever waits, and only the UI allocates or frees.
 struct Tuner {
     pending: slot::Slot<Strings>,
     retired: slot::Slot<Strings>,
+    next: slot::Slot<Piano>,
+    replaced: slot::Slot<Piano>,
 }
 
 impl Tuner {
@@ -56,21 +59,38 @@ impl Tuner {
         Arc::new(Self {
             pending: slot::Slot::new(),
             retired: slot::Slot::new(),
+            next: slot::Slot::new(),
+            replaced: slot::Slot::new(),
         })
     }
 
-    fn request(&self, a4: f32) {
-        self.pending.swap(Some(Box::new(Strings::tuned(a4))));
+    fn request(&self, make: Make, a4: f32) {
+        self.pending.swap(Some(Box::new(Strings::tuned(a4, make))));
+        self.collect();
+    }
+
+    fn change(&self, make: Make, a4: f32) {
+        self.pending.swap(None);
+        self.next.swap(Some(Box::new(Piano::of(make, a4))));
         self.collect();
     }
 
     /// Call regularly from the UI. The next set waits for the empty slot.
     fn collect(&self) {
         self.retired.swap(None);
+        self.replaced.swap(None);
     }
 
     fn apply(&self, piano: &mut Piano) {
-        if self.retired.empty()
+        if self.replaced.empty()
+            && let Some(mut next) = self.next.swap(None)
+        {
+            piano.replace(&mut next);
+            self.replaced.swap(Some(next));
+        }
+        // Strings made for the next piano wait until it is here.
+        if self.next.empty()
+            && self.retired.empty()
             && let Some(mut strings) = self.pending.swap(None)
         {
             piano.restring(&mut strings);
@@ -161,7 +181,9 @@ fn render(
         .iter()
         .fold(0_f32, |a, [l, r]| a.max(l.abs()).max(r.abs()));
     PEAK.fetch_max(peak.to_bits(), Relaxed);
-    for ((shared, blow), travel) in MOTION.iter().zip(&BLOWS).zip(piano.motion()) {
+    let missing = usize::from(piano.make().low() - LOW);
+    let travels = std::iter::repeat_n([0.; 3], missing).chain(piano.motion());
+    for ((shared, blow), travel) in MOTION.iter().zip(&BLOWS).zip(travels) {
         let [key, damper, hammer] = travel.map(|x| (x * 255.).round() as u8);
         shared.store(u32::from_le_bytes([key, damper, hammer, 0]), Relaxed);
         blow.fetch_max(hammer, Relaxed);
@@ -178,9 +200,9 @@ pub fn run(preview: bool) -> Result<(), String> {
         return window::run(move |e| ui.handle(e), true);
     }
     ui.load_curve();
-    let mut piano = Piano::new();
+    ui.load_piano();
+    let mut piano = ui.piano();
     let tuner = ui.tuner.clone();
-    ui.load_pitch();
     let _audio = audio::start(move |out| {
         tuner.apply(&mut piano);
         render(&mut piano, &mut player, &mut tap, out);

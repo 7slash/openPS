@@ -3,7 +3,7 @@
 //! to a sine wave and the bass without definition. A bright concert grand
 //! projects this range. Three shelves restore it at every position.
 
-use super::DT;
+use super::{DT, Make};
 use std::f32::consts::{SQRT_2, TAU};
 
 /// Second-order shelf for two channels, transposed direct form II.
@@ -49,15 +49,36 @@ impl Shelf {
     }
 }
 
-pub(super) struct Voicing([Shelf; 4]);
+/// A broad bell of gain around one frequency.
+fn bell(hz: f32, db: f32, octaves: f32) -> Shelf {
+    let gain = 10_f32.powf(db / 40.);
+    let (s, c) = (TAU * hz * DT).sin_cos();
+    let width = s * (0.5 * 2_f32.ln() * octaves * TAU * hz * DT / s).sinh();
+    let norm = (1. + width / gain).recip();
+    Shelf {
+        b: [
+            (1. + width * gain) * norm,
+            -2. * c * norm,
+            (1. - width * gain) * norm,
+        ],
+        a: [-2. * c * norm, (1. - width / gain) * norm],
+        memory: [[0.; 2]; 2],
+    }
+}
+
+pub(super) struct Voicing([Shelf; 5]);
 
 impl Voicing {
-    pub fn new() -> Self {
+    pub fn new(make: Make) -> Self {
+        let traits = make.traits();
+        let [weight, presence, air, width] = traits.voice;
+        let [hz, db, octaves] = traits.body;
         Self([
-            Shelf::new(150., 1.5, false), // the weight of a long bass bridge
-            Shelf::new(1000., 9.5, true), // presence, in proportion to the felt
-            Shelf::new(5000., 5.5, true), // air and the edge of the attack
-            Shelf::new(400., 5., true),   // width, on the difference of the channels
+            Shelf::new(150., weight, false),   // the weight of a long bass bridge
+            Shelf::new(1000., presence, true), // presence, in proportion to the felt
+            Shelf::new(5000., air, true),      // air and the edge of the attack
+            Shelf::new(400., width, true),     // on the difference of the channels
+            bell(hz, db, octaves),
         ])
     }
 
@@ -71,14 +92,14 @@ impl Voicing {
     /// softest hammers through +6 dB to +8 dB with the hardest.
     pub fn step(&mut self, stereo: [f32; 2], felt: f32, bench: f32) -> [f32; 2] {
         let amount = felt * (1. - 0.15 * felt);
-        let [weight, presence, air, width] = &mut self.0;
+        let [weight, presence, air, width, body] = &mut self.0;
         let mut channel = 0;
         let [left, right] = stereo.map(|x| {
             let x = weight.step(channel, x);
             // The shelf leaves the range below it untouched, so mixing it
             // with its input only scales its gain.
             let x = x + amount * (presence.step(channel, x) - x);
-            let x = air.step(channel, x);
+            let x = body.step(channel, air.step(channel, x));
             channel += 1;
             x
         });

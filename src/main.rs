@@ -8,6 +8,8 @@ mod fpu;
 mod host;
 #[cfg(any(target_os = "macos", windows))]
 mod input;
+#[cfg(any(target_os = "macos", windows, test))]
+mod live;
 mod offline;
 mod wave;
 
@@ -47,12 +49,19 @@ fn main() -> std::process::ExitCode {
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
-    let flag = args.next();
+    let mut flag = args.next();
+    let mut make = openps::Make::default();
+    if flag.as_deref() == Some("--piano".as_ref()) {
+        make = (args.next())
+            .and_then(|name| openps::Make::named(name.to_str()?))
+            .ok_or("Pianos: steinway, yamaha, fazioli, boesendorfer")?;
+        flag = args.next();
+    }
     if flag.as_deref() == Some("--render".as_ref()) {
         let path = args.next().ok_or("Usage: openps --render FILE.wav")?;
-        return offline::demo(std::path::Path::new(&path)).map_err(|e| e.to_string());
+        return offline::demo(std::path::Path::new(&path), make).map_err(|e| e.to_string());
     }
-    type Render = fn(&std::path::Path, u8, u8) -> std::io::Result<()>;
+    type Render = fn(&std::path::Path, openps::Make, u8, u8) -> std::io::Result<()>;
     let name = flag.as_deref().and_then(|s| s.to_str()).unwrap_or_default();
     let score: Option<(Render, u8)> = match name {
         "--concert" => Some((offline::concert, 68)),
@@ -65,7 +74,7 @@ fn run() -> Result<(), String> {
             || format!("Usage: openps {name} FILE.wav [ROOM_PERCENT [LID_PERCENT]] (0–100)");
         let path = args.next().ok_or_else(usage)?;
         let (room, lid) = render_levels(args, default_room).ok_or_else(usage)?;
-        return render(std::path::Path::new(&path), room, lid).map_err(|e| e.to_string());
+        return render(std::path::Path::new(&path), make, room, lid).map_err(|e| e.to_string());
     }
     let preview = flag.as_deref() == Some("--preview".as_ref());
     if flag.is_some() && !preview {
@@ -76,6 +85,8 @@ fn run() -> Result<(), String> {
              openps --study FILE [ROOM [LID]]     Write the listening study WAV\n\
              openps --concert FILE [ROOM [LID]]   Write December Light to WAV\n\
              openps --preview                     Save an offscreen PNG (macOS, Windows)\n\n\
+             --piano NAME before any of them picks steinway, yamaha, fazioli or\n\
+             boesendorfer. The app remembers the piano that was last chosen.\n\
              ROOM and LID are percentages from 0 to 100. LID defaults to 100 (fully open)."
         );
         return Ok(());
