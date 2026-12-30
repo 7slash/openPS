@@ -24,6 +24,20 @@ The desktop application requires macOS 11 or later and the Apple Command Line To
 
 The [bundle program](../examples/bundle.rs) creates the icon and uses the [macOS bundle layout](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle). It uses `sips`, `iconutil`, and `codesign`. The local bundle has an ad hoc signature for the current architecture. This procedure does not include Developer ID signing or notarization.
 
+## Build the Windows app
+
+The app requires 64-bit Windows 10 version 1703 or later. Use a stable Rust toolchain. The MSVC toolchain is the default. Cargo does not need network access for this project.
+
+```sh
+cargo build --release --offline
+```
+
+The result is `target\release\openps.exe`, a single file with the piano models, icon, version and manifest inside. It uses only DLLs that are part of Windows, and a graphics driver with OpenGL 3.3. It is not signed, so SmartScreen can show a warning on another computer.
+
+To build on Linux, install MinGW-w64 and the `x86_64-pc-windows-gnu` target. Add `--target x86_64-pc-windows-gnu` to the command.
+
+[build.rs](../build.rs) links the compiled resources in `windows`. After a change to the icon, version or manifest, run `sh windows/resources.sh`.
+
 ## Run, render and test
 
 To start the application from the terminal, run this command.
@@ -32,7 +46,7 @@ To start the application from the terminal, run this command.
 cargo run --release --offline
 ```
 
-To make an image of the window without a visible window, run this command on macOS.
+To make an image of the window without a visible window, run this command on macOS or Windows.
 
 ```sh
 cargo run --release --offline -- --preview
@@ -124,11 +138,11 @@ At 48 kHz, the time available for 128 frames is approximately 2.67 ms. Check `ma
 
 ### Audio device tests
 
-On macOS, the regular test suite compares a repeated note with pedal through two paths. It compares the MIDI queue output with the offline output one sample at a time. It also checks the 24-bit recording. These tests do not use audio hardware.
+On macOS and Windows, the regular test suite compares a repeated note with pedal through two paths. It compares the MIDI queue output with the offline output one sample at a time. It also checks the 24-bit recording. These tests do not use audio hardware.
 
 The two optional tests use the audio device. They replace the output with silence before the callback returns each buffer.
 
-1. To check CoreMIDI and the audio callback, run this command.
+1. To check MIDI input and the audio callback, run this command.
 
    ```sh
    cargo test --offline --bin openps native_host_callbacks -- --ignored --nocapture
@@ -147,29 +161,38 @@ The two optional tests use the audio device. They replace the output with silenc
 
 ## Piano artwork
 
-A normal build uses the images and coordinates in the repository. Each of the two camera angles has three lid positions. The [drawing code](../src/mac/grand.rs) loads each image and its coordinates when necessary. The user interface thread keeps a bitmap at the display resolution and draws the active keys and individual strings.
+The `models` folder holds one `.scene` file for each piano and camera, about 260 MB in total. They are part of the program, so a build needs them and the executable is approximately 280 MB. A normal build does not need Blender.
+
+The [live view](../src/live/mod.rs) draws the models off screen with OpenGL 3.3 and hands the picture to the [piano display](../src/host/grand.rs). The cameras do not move. Thus, the light on wood, metal and felt is computed once with Blender and stored in the surfaces. The program calculates the grain, the moving parts and the reflections in the lacquer.
+
+To look at a piano without a window, run this command. The arguments are the piano, the view, the lid angle in degrees, the width and the output file. Note numbers after the file name press keys.
+
+```sh
+cargo run --release --offline --example stage -- boesendorfer front 32 1300 target/front.ppm 60 64 67
+```
 
 **CAUTION**
 
-The last command replaces all six PNG files and their `.marks` files in `macos/grand`.
+The commands in the [model instructions](../art/cfx/README.md#live-models) replace the files in `models`. A complete calculation can take hours.
 
-To make new images, use macOS with SolidCraft and Blender. See the [model instructions](../art/cfx/README.md) for the configuration.
+### Compare the pianos
 
 ```sh
-sh art/cfx/build.sh
-python3 art/cfx/verify.py
-sh art/cfx/app.sh
+cargo run --release --offline --example pianos
+cargo run --release --offline --example resonance -- yamaha
 ```
+
+The first program lists the level, tail and peak of single notes. The second measures how loudly a held string answers another note.
 
 ## Architecture and safety
 
-The [Rust library](../src/lib.rs) calculates the sound. The macOS host supplies events and audio buffers. Live playback and offline output use the same `Piano` type at 48 kHz. The project does not include a DAW plug-in or a desktop host for Windows or Linux.
+The [Rust library](../src/lib.rs) calculates the sound. The host supplies events and audio buffers. Live playback and offline output use the same `Piano` type at 48 kHz. The project does not include a DAW plug-in or a desktop host for Linux.
 
 ### Engine interface
 
 Each `Piano` instance owns its memory. One stereo frame contains two `f32` values.
 
-1. Call `Piano::new` before the first audio callback.
+1. Call `Piano::new`, or `Piano::of` for a different piano, before the first audio callback.
 2. Call `configure` to set the initial controls.
 3. Call `render` for the frames before the next event.
 4. At the event frame, call the applicable method from the table.
@@ -184,7 +207,13 @@ Each `Piano` instance owns its memory. One stereo frame contains two `f32` value
 | Change to a control | `configure` |
 | Immediate stop | `silence` |
 
-The library prohibits unsafe Rust. It contains the [strings and action](../src/strings.rs), [dampers](../src/strings/damper.rs), [pedals](../src/pedals.rs), and [acoustics](../src/acoustics.rs). The [input queue](../src/input.rs), [controls](../src/mac/ui.rs), and [piano display](../src/mac/grand.rs) also use safe Rust.
+The library prohibits unsafe Rust. It contains the [four pianos](../src/make.rs), [strings and action](../src/strings.rs), [dampers](../src/strings/damper.rs), [pedals](../src/pedals.rs), and [acoustics](../src/acoustics.rs). The [input queue](../src/input.rs), [controls](../src/host/ui.rs), and [piano display](../src/host/grand.rs) also use safe Rust.
+
+### Desktop host
+
+[src/host](../src/host/mod.rs) contains the controls, piano display, MIDI player and recorder for both systems. Each system supplies the same four modules: `audio`, `canvas`, `midi` and `window`. They are in [src/mac](../src/mac) and [src/win](../src/win).
+
+On x86-64 processors, very small numbers in a decaying string make each calculation much slower. The [program](../src/fpu.rs) sets these numbers to zero on the audio thread. Without this step, the sound breaks up after only a few notes.
 
 ### MIDI timing
 
@@ -192,11 +221,11 @@ The host uses [CoreMIDI timestamps](https://developer.apple.com/documentation/co
 
 The host puts older events and events without timestamps at the first available frame in queue order. It limits future timestamps to the end of the block. If the fixed capacity queue overflows, the host stops all sound.
 
-The [file reader](../src/mac/player/smf.rs) merges tracks on a worker thread. The [player](../src/mac/player.rs) schedules events by audio frame. The user interface prepares the state for a change of position. Atomic pointer exchanges transfer ownership of playback data. The user interface releases the old data.
+The [file reader](../src/host/player/smf.rs) merges tracks on a worker thread. The [player](../src/host/player.rs) schedules events by audio frame. The user interface prepares the state for a change of position. Atomic pointer exchanges transfer ownership of playback data. The user interface releases the old data.
 
 ### Native interfaces
 
-Only four modules use unsafe Rust. The host needs these interfaces for system calls, Objective-C messages, and access to memory that macOS owns.
+On macOS, only four modules use unsafe Rust. The host needs these interfaces for system calls, Objective-C messages, and access to memory that macOS owns.
 
 | Module | Responsibility | Check before a change |
 |---|---|---|
@@ -205,10 +234,20 @@ Only four modules use unsafe Rust. The host needs these interfaces for system ca
 | [midi.rs](../src/mac/midi.rs) | Receive [CoreMIDI event lists](https://developer.apple.com/documentation/coremidi/midieventlist) with an [Apple block](https://clang.llvm.org/docs/Block-ABI-Apple.html) without captured data. | Check the packet layout and the alignment of the timestamp. |
 | [audio.rs](../src/mac/audio.rs) | Connect the [default output Audio Unit](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/CoreAudioOverview/SystemAudioUnits/SystemAudioUnits.html) to the engine. | Check the stereo buffer size. Give only one callback access to the engine at a time. |
 
+On Windows, the same four modules use unsafe Rust, with [slot.rs](../src/host/slot.rs) and [fpu.rs](../src/fpu.rs) shared by both systems.
+
+| Module | Responsibility | Check before a change |
+|---|---|---|
+| [window.rs](../src/win/window.rs) | Win32 window, input, file dialog and file drop. | Check each structure against the 64-bit SDK headers. Do not open a dialog during a call to the user interface. |
+| [gl.rs](../src/live/gl.rs), [mod.rs](../src/live/mod.rs) | Load OpenGL and draw the piano off screen, on both systems. | One context stays current on the user interface thread until the end. Check each function type against the OpenGL 3.3 specification. |
+| [canvas.rs](../src/win/canvas.rs) | Draw with GDI+ into a buffer that the module owns. | Flush GDI+ before direct access to the pixels. |
+| [midi.rs](../src/win/midi.rs) | Receive WinMM messages and stamp them with the performance counter. | Close a device only from the user interface thread. |
+| [audio.rs](../src/win/audio.rs) | Shared-mode WASAPI on the default output, with a change of device during playback. | Check each COM method slot against the SDK headers. |
+
 ### Callback restrictions
 
 - Do not allocate memory or wait for another thread in the audio or MIDI callback.
 - Keep file access and the search through previous MIDI events outside the audio callback.
-- Keep image data on the user interface thread.
+- Keep image data and OpenGL calls on the user interface thread.
 - Use the [recording buffer](model.md#capturing-the-live-signal) to transfer audio to the file writer.
 - Check the memory layout and lifetime assumptions in the applicable module before you change a native interface.

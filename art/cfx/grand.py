@@ -4,8 +4,10 @@ Millimetres, keyboard on -Y.  Run from the openPS source root.
 import json,sys,math,subprocess,os
 from pathlib import Path
 from math import sin,cos,radians,sqrt,dist,hypot
-BASE=Path('dist/cfx2').absolute()
-OUT=Path('target/cfx2').absolute()
+sys.path.insert(0,'art/cfx')
+from makes import *
+BASE=folder('dist/cfx2').absolute()
+OUT=folder('target/cfx2').absolute()
 for p in [BASE,OUT]: p.mkdir(parents=True,exist_ok=True)
 SC=os.environ.get('SOLIDCRAFT_CLI','/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli')
 stage=int(sys.argv[1]) if len(sys.argv)>1 else 8
@@ -104,7 +106,6 @@ include('lyre')
 include('details')
 include('supports')
 if stage>=7:include('interior')
-if stage>=8:include('lettering')
 colors=dict(ink='#1c1e24',satin='#292b2d',brass='#d6a258',shadow='#0c0c0c',wood='#742e1d',spruce='#d69555',ivory='#fcf5e4',felt='#9b1123',plate='#d88737',steel='#aeb2c0',ebony='#16151a',copper='#a5532c',nickel='#a39a87')
 for m,c in colors.items():
     names=[n for n,v in parts.items() if v['mat']==m]

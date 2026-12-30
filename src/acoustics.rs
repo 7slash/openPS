@@ -2,7 +2,7 @@
 mod keybed;
 mod surface;
 
-use super::{DT, Position, RATE};
+use super::{DT, Make, Position, RATE};
 use std::f32::consts::{PI, TAU};
 use surface::Surface;
 
@@ -29,9 +29,9 @@ pub(super) struct Contact {
 }
 
 impl Contact {
-    pub fn new(note: u8, leverage: f32) -> Self {
+    pub fn new(note: u8, low: u8, leverage: f32) -> Self {
         let x = if note <= 40 {
-            (note - 21) as f32 / 19.
+            (note - low) as f32 / (40 - low) as f32
         } else {
             2. + 5. * (note - 41) as f32 / 67.
         };
@@ -250,28 +250,30 @@ pub(super) struct Board {
 }
 
 impl Board {
-    pub fn new() -> Self {
+    pub fn new(make: Make) -> Self {
+        let traits = make.traits();
         let mut modes = Vec::new();
         let mut surface = Surface::new();
         // Orthotropic plate approximation. The effective spans are shorter
         // than the case. These bending coefficients and losses are estimates.
-        let (a, b) = (2.75 - 0.85, 1.60 - 0.29);
+        let [a, b] = traits.panel;
         for m in 1..=24 {
             for n in 1..=20 {
                 let x = m as f32 / a;
                 let y = n as f32 / b;
                 // Bending, effective in-plane tension from the crown
                 // and a low-frequency restoring term from the rim.
-                let f = ((40.32 * x * x).powi(2)
-                    + (24.48 * y * y).powi(2)
-                    + (42.84 * x * y).powi(2)
-                    + 25.6_f32.powi(2) * (x * x + y * y)
-                    + 50_f32.powi(2))
-                .sqrt();
+                let f = traits.pitch
+                    * ((40.32 * x * x).powi(2)
+                        + (24.48 * y * y).powi(2)
+                        + (42.84 * x * y).powi(2)
+                        + 25.6_f32.powi(2) * (x * x + y * y)
+                        + 50_f32.powi(2))
+                    .sqrt();
                 if f > 4550. {
                     continue;
                 }
-                let loss = 6.3 + 0.037 * f;
+                let loss = traits.damping * (6.3 + 0.037 * f);
                 let decay = (-loss * DT).exp();
                 let (s, c) = (TAU * f * DT).sin_cos();
                 let sample = |u: f32, v: f32| (PI * m as f32 * u).sin() * (PI * n as f32 * v).sin();
@@ -327,14 +329,15 @@ impl Board {
         }
         // Project each key at its own position on the rail. Otherwise
         // simultaneous notes excite all cabinet modes in phase.
-        let key_shapes = (0..88)
+        let count = make.keys();
+        let key_shapes = (0..count)
             .map(|key| {
-                let x = 0.08 + 0.84 * (key as f32 + 0.5) / 88.;
+                let x = 0.08 + 0.84 * (key as f32 + 0.5) / count as f32;
                 std::array::from_fn(|i| (PI * x * (i + 1) as f32).sin())
             })
             .collect();
         Self {
-            keybed: keybed::Keybed::new(),
+            keybed: keybed::Keybed::new(count),
             bays: std::array::from_fn(Bay::new),
             local: [
                 Band::new(CROWN_HZ, 1.24),
@@ -544,8 +547,8 @@ mod bridge_tests {
     #[test]
     fn bridge_interpolation_preserves_work_and_the_scale_break() {
         let velocity = [0.7, -0.2, 0.8, -0.5, 0.1, 0.9, -0.4, 0.3];
-        for n in crate::LOW..=crate::HIGH {
-            let pin = Contact::new(n, 0.83);
+        for n in 21..=crate::HIGH {
+            let pin = Contact::new(n, 21, 0.83);
             let force = -1.21;
             let mut field = [0.; 8];
             pin.drive(&mut field, force);
@@ -589,7 +592,7 @@ mod bridge_tests {
     #[test]
     fn an_impulse_propagates_reciprocally_between_bridges() {
         let impulse = |from: usize, to: usize| {
-            let mut board = Board::new();
+            let mut board = Board::new(crate::Make::Yamaha);
             let mut f = [0.; 8];
             f[from] = 1.;
             let mut out = Vec::new();
@@ -676,6 +679,7 @@ struct Image {
 const PLAYER: [f32; 3] = [0.09, -0.92, 1.27];
 const STRINGS: [f32; 3] = [0.37, -0.11, 1.16];
 const HALL: [f32; 3] = [0.11, -4.14, 1.4];
+pub(super) const START: [f32; 2] = [0.9, -1.7];
 
 fn panel_distances([x, y, z]: [f32; 3]) -> [f32; 2] {
     // Two broad emitting areas, centered about 42 cm either side of
@@ -707,6 +711,74 @@ impl ActionPickup {
 
     fn listen(&self, near: &Delay, far: &Delay) -> f32 {
         self.gain[0] * near.path(self.distance[0]) + self.gain[1] * far.path(self.distance[1])
+    }
+}
+
+/// Limits of the free listening position in metres: across the piano, and
+/// from the audience to beyond the tail. The keys are at about -0.6.
+pub const ACROSS: [f32; 2] = [-4., 4.];
+pub const ALONG: [f32; 2] = [-6., 3.];
+// Ears of a seated listener.
+const EARS: f32 = 0.09;
+const EAR_HEIGHT: f32 = 1.27;
+
+/// Two ears at any point of the room. The head faces the same way as the
+/// player, so the bass stays on the left at the bench.
+struct Ears {
+    // Distance and gain of both halves of the panel and of the action.
+    panel: [[(f32, f32); 2]; 2],
+    action: [[(f32, f32); 2]; 2],
+    distance: f32,
+    spreading: f32,
+    // Share of the field close to the strings.
+    inside: f32,
+    shadow: [f32; 2],
+    state: [f32; 2],
+}
+
+impl Ears {
+    fn new([x, y]: [f32; 2]) -> Self {
+        let ear = |ch: usize| [x + if ch == 0 { -EARS } else { EARS }, y, EAR_HEIGHT];
+        let from = |[a, b, c]: [f32; 3], [u, v, w]: [f32; 3]| (a - u).hypot(b - v).hypot(c - w);
+        let head = [x, y, EAR_HEIGHT];
+        // The open air spreads sound as 1/r. Part of the loss returns as
+        // reflections from the floor and the lid.
+        let spread = |r: f32| (1.04 / r.max(0.5)).powf(0.7);
+        // The head shades the far ear. The ratio of the ears fits the
+        // fixed pickups at the bench and in the hall.
+        let paths = |source: [f32; 3], level: f32| {
+            let side = (source[0] - x) / from(head, source);
+            let turn = 3.2 * 0.35 * (side / 0.35).tanh();
+            std::array::from_fn::<_, 2, _>(|ch| {
+                let sign = if ch == 0 { -1. } else { 1. };
+                let share = (sign * turn).exp() / (2. * turn.cosh());
+                let metres = from(ear(ch), source).min(7.);
+                (metres, level * share * spread(metres))
+            })
+        };
+        let sources = |x: f32, y: f32, z: f32, level: f32| {
+            let [bass, treble] = [paths([-x, y, z], level), paths([x, y, z], level)];
+            // Own side first, as for the fixed pickups.
+            [[bass[0], treble[0]], [treble[1], bass[1]]]
+        };
+        let distance = from(head, [0., 0., 0.91]).min(7.);
+        // How far the head is from the strings, seen from above.
+        let beside = (x.abs() - 0.62).max(0.);
+        let beyond = (-0.3 - y).max(y - 1.5).max(0.);
+        let inside = (-(beside.hypot(beyond) / 0.3).powi(2)).exp();
+        // The raised lid stands on the bass side and screens it. From
+        // behind the tail the rim covers a part of the board.
+        let screen = ((-0.55 - x) / 0.9).clamp(0., 1.);
+        let tail = 0.35 * ((y - 1.7) / 0.8).clamp(0., 1.);
+        Self {
+            panel: sources(0.42, 0., 0.91, 0.74),
+            action: sources(0.32, -0.54, 0.79, 0.13),
+            distance,
+            spreading: spread(distance),
+            inside,
+            shadow: [screen, tail],
+            state: [0.; 2],
+        }
     }
 }
 
@@ -767,15 +839,16 @@ impl Wall {
 }
 
 struct Room {
-    images: [[[Image; 12]; 2]; 3],
+    // Bench, strings, hall, and two free places for a crossfade.
+    images: [[[Image; 12]; 2]; 5],
     sources: [Delay; 2],
     walls: [Wall; 16],
 }
 
 impl Room {
     fn new() -> Self {
-        let images =
-            [PLAYER, STRINGS, HALL].map(|[x, y, z]| [images([-x, y, z]), images([x, y, z])]);
+        let images = [PLAYER, STRINGS, HALL, PLAYER, PLAYER]
+            .map(|[x, y, z]| [images([-x, y, z]), images([x, y, z])]);
         Self {
             images,
             sources: std::array::from_fn(|_| Delay::new(3072)),
@@ -810,7 +883,7 @@ impl Room {
         }
     }
 
-    fn step(&mut self, input: [f32; 2], mix: [f32; 3]) -> [f32; 2] {
+    fn step(&mut self, input: [f32; 2], mix: [f32; 5]) -> [f32; 2] {
         for (d, x) in self.sources.iter_mut().zip(input) {
             d.push(x);
         }
@@ -843,7 +916,7 @@ impl Room {
                 } else {
                     late[ch]
                 };
-                out[ch] += weight * [1., 0.42, 1.85][p] * (early + 0.37 * diffuse);
+                out[ch] += weight * [1., 0.42, 1.85, 1.2, 1.2][p] * (early + 0.37 * diffuse);
             }
         }
         out
@@ -1249,8 +1322,13 @@ pub(super) struct Air {
     action: [Delay; 2],
     action_low: [f32; 2],
     action_pickups: [ActionPickup; 3],
-    mix: [f32; 3],
-    target: [f32; 3],
+    mix: [f32; 4],
+    target: [f32; 4],
+    // The free pickup moves by crossfading from one place to the next.
+    ears: [Ears; 2],
+    spot: [f32; 2],
+    goal: [f32; 2],
+    moved: f32,
     room: Room,
     room_active: bool,
     shaded: [f32; 2],
@@ -1277,7 +1355,7 @@ impl Air {
             hall_paths: panel_distances(HALL),
             ribs: Ribs::new(),
             body: std::array::from_fn(|_| Delay::new(2048)),
-            local: std::array::from_fn(|_| Delay::new(256)),
+            local: std::array::from_fn(|_| Delay::new(2048)),
             frame: std::array::from_fn(|_| Delay::new(1024)),
             action: std::array::from_fn(|_| Delay::new(1024)),
             action_low: [0.; 2],
@@ -1286,8 +1364,12 @@ impl Air {
                 ActionPickup::new(STRINGS, 0.205, 0.12),
                 ActionPickup::new(HALL, 0.17, 0.44),
             ],
-            mix: [1., 0., 0.],
-            target: [1., 0., 0.],
+            mix: [1., 0., 0., 0.],
+            target: [1., 0., 0., 0.],
+            ears: [Ears::new(START), Ears::new(START)],
+            spot: START,
+            goal: START,
+            moved: 1.,
             room: Room::new(),
             room_active: false,
             shaded: [0.; 2],
@@ -1324,13 +1406,38 @@ impl Air {
 
     pub fn listen(&mut self, position: Position, idle: bool) {
         self.target = match position {
-            Position::Player => [1., 0., 0.],
-            Position::Strings => [0., 1., 0.],
-            Position::Hall => [0., 0., 1.],
+            Position::Player => [1., 0., 0., 0.],
+            Position::Strings => [0., 1., 0., 0.],
+            Position::Hall => [0., 0., 1., 0.],
+            Position::Free => [0., 0., 0., 1.],
         };
         if idle {
             self.mix = self.target;
         }
+    }
+
+    /// Move the free pickup. A sliding delay would bend the pitch, so fade
+    /// between two fixed places within 25 ms and then take the next one.
+    pub fn place(&mut self, [x, y]: [f32; 2]) {
+        if x.is_finite() && y.is_finite() {
+            self.goal = [x.clamp(ACROSS[0], ACROSS[1]), y.clamp(ALONG[0], ALONG[1])];
+        }
+        if self.moved >= 1. && self.goal != self.spot {
+            self.spot = self.goal;
+            let [x, y] = self.spot;
+            self.ears.swap(0, 1);
+            self.room.images.swap(3, 4);
+            self.ears[1] = Ears::new(self.spot);
+            self.ears[1].state = self.ears[0].state;
+            self.room.images[4] = [-EARS, EARS].map(|side| images([x + side, y, EAR_HEIGHT]));
+            self.moved = 0.;
+        }
+    }
+
+    /// Share of the player's position in the current pickup. The free ears
+    /// get a part of its width.
+    pub fn bench(&self) -> f32 {
+        self.mix[0] + 0.5 * self.mix[3]
     }
 
     pub fn radiate(&mut self, source: Radiation, lid: f32, room: f32) -> [f32; 2] {
@@ -1343,7 +1450,9 @@ impl Air {
                 *gain = target;
             }
         }
-        let [player, strings, hall] = self.mix;
+        let [player, strings, hall, free] = self.mix;
+        self.moved = (self.moved + 40. * DT).min(1.);
+        let places = [free * (1. - self.moved), free * self.moved];
         let (inside, plane) = self.interior.step(source.regions, lid);
         let scattered = self.ribs.step(&source);
         for (ch, direct) in source.panel.into_iter().enumerate() {
@@ -1398,7 +1507,9 @@ impl Air {
             // The bridge also radiates around the rim toward the player.
             // Let the broad bridge wave arrive behind the direct panel
             // instead of concentrating that energy in a single lid image.
-            let rim = self.local[ch].path(1.27);
+            // The length also decides where the two waves cancel. Here the
+            // notches fall between the pitches of the top octave.
+            let rim = self.local[ch].path(1.20);
             let bench = 0.64 * panel
                 + (0.068 + 0.052 * lid) * rim
                 + (0.045 + 0.015 * lid) * lid_wave
@@ -1425,6 +1536,29 @@ impl Air {
                 + 0.16 * frame.path(4.63)
                 + hall_keys;
             stereo[ch] = player * bench + strings * close + hall * distant;
+            for (ears, weight) in self.ears.iter_mut().zip(places) {
+                if weight == 0. {
+                    continue;
+                }
+                let [own, other] = ears.panel[ch];
+                let air = own.1 * near.path(own.0)
+                    + other.1 * far.path(other.0)
+                    + ears.spreading
+                        * ((0.068 + 0.052 * lid) * self.local[ch].path(ears.distance + 0.16)
+                            + (0.045 + 0.03 * lid)
+                                * near.lid_image(lid, ears.distance + 0.27, 0.56 - 0.13 * side)
+                            + 0.45 * frame.path(ears.distance));
+                // Screened sound still bends around the edge at long
+                // wavelengths, but loses its brilliance.
+                let state = &mut ears.state[ch];
+                *state += 0.13 * (air - *state);
+                let shadow = (ears.shadow[0] * lid + ears.shadow[1]).min(1.);
+                let air = air + 0.75 * shadow * (0.85 * *state - air);
+                let [own, other] = ears.action[ch];
+                let keys = own.1 * self.action[ch].path(own.0)
+                    + other.1 * self.action[1 - ch].path(other.0);
+                stereo[ch] += weight * ((1. - ears.inside) * (air + keys) + ears.inside * close);
+            }
             // The room is excited by the instrument independent of the
             // pickup. Switching positions cannot erase or re-excite a tail.
             room_drive[ch] =
@@ -1438,7 +1572,8 @@ impl Air {
             return stereo;
         }
         self.room_active = true;
-        let reflections = self.room.step(room_drive, self.mix);
+        let mix = [player, strings, hall, places[0], places[1]];
+        let reflections = self.room.step(room_drive, mix);
         for ch in 0..2 {
             stereo[ch] += room * reflections[ch];
         }
@@ -1705,7 +1840,7 @@ mod tests {
         air.radiate(silent(), 1., 0.);
         assert_eq!(air.room.sources[0].cursor, 0);
         air.radiate(silent(), 1., 1.);
-        air.room.step([1., 1.], air.mix);
+        air.room.step([1., 1.], [1., 0., 0., 0., 0.]);
         air.radiate(silent(), 1., 0.);
         for _ in 0..RATE / 5 {
             assert_eq!(air.radiate(silent(), 1., 1.), [0.; 2]);
@@ -1736,11 +1871,65 @@ mod tests {
     }
 
     #[test]
+    fn free_ears_follow_the_head_around_the_room() {
+        let listen = |spot: [f32; 2], lid: f32| {
+            let mut air = Air::new();
+            air.listen(Position::Free, true);
+            air.place(spot);
+            air.moved = 1.;
+            let (mut power, mut first) = ([0.; 2], None);
+            for i in 0..RATE / 4 {
+                let mut source = Radiation {
+                    panel: [0.; 2],
+                    regions: [0.; 8],
+                    case: [0.; 2],
+                    frame: [0.; 2],
+                };
+                if i == 0 {
+                    source.panel = [1.; 2];
+                    source.frame = [0.3; 2];
+                }
+                let out = air.radiate(source, lid, 0.);
+                if i > 0 && out[0].abs().max(out[1].abs()) > 1e-4 {
+                    first.get_or_insert(i);
+                }
+                for (p, x) in power.iter_mut().zip(out) {
+                    *p += x * x;
+                }
+            }
+            (power, first.unwrap())
+        };
+        let db = |a: f32, b: f32| 10. * (a / b).log10();
+        let sum = |p: [f32; 2]| p[0] + p[1];
+        let (near, early) = listen([0., -1.2], 1.);
+        let (far, late) = listen([0., -5.5], 1.);
+        assert!((6.0..15.).contains(&db(sum(near), sum(far))));
+        let travel = (late - early) as f32 / RATE as f32 * 343.;
+        assert!((3.7..4.8).contains(&travel), "{travel} m");
+        // In front of the keys both ears are alike. To either side, the
+        // ear that faces the piano hears more.
+        assert!(db(near[0], near[1]).abs() < 1.5);
+        let (treble, _) = listen([2.5, 0.], 1.);
+        let (bass, _) = listen([-2.5, 0.], 1.);
+        assert!(db(treble[0], treble[1]) > 5.);
+        assert!(db(bass[1], bass[0]) > 5.);
+        // The raised lid throws the sound to the treble side.
+        assert!(db(sum(treble), sum(bass)) > 1.5);
+        // Out of range or not a number, the head stays in the room.
+        let mut air = Air::new();
+        air.place([90., -90.]);
+        assert_eq!(air.spot, [ACROSS[1], ALONG[0]]);
+        air.moved = 1.;
+        air.place([f32::NAN; 2]);
+        assert!(air.spot.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
     fn room_impulse_arrives_after_direct_sound_and_decays() {
         for (mix, metres) in [
-            ([1., 0., 0.], 1.08),
-            ([0., 1., 0.], 0.36),
-            ([0., 0., 1.], 4.28),
+            ([1., 0., 0., 0., 0.], 1.08),
+            ([0., 1., 0., 0., 0.], 0.36),
+            ([0., 0., 1., 0., 0.], 4.28),
         ] {
             let mut r = Room::new();
             let mut energy = [0.; 20];
@@ -1768,7 +1957,7 @@ mod tests {
         let mut b = Air::new();
         for i in 0..RATE / 4 {
             if i == 0 {
-                a.room.step([1., 1.], [1., 0., 0.]);
+                a.room.step([1., 1.], [1., 0., 0., 0., 0.]);
             }
             let source = || Radiation {
                 regions: [0.; 8],

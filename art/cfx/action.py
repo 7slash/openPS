@@ -2,7 +2,7 @@
 # Two smaller end blocks let the keys occupy 80.45% of the front.
 front=767
 pitch=23.75
-half=26*pitch
+half=KEYBOARD
 key_bed_w=front*2
 cmd('parameters.add',name='KeybedThickness',expression='45 mm')
 box('Keybed','ink',-front,0,'660 mm-KeybedThickness',key_bed_w,800,'KeybedThickness',2.8)
@@ -35,7 +35,7 @@ def sharp_x(m,j):
     return -half+j*pitch+{1:-2.45,3:2.45,6:-3.4,8:0,10:3.4}[m%12]
 keys=[]
 j=0
-for m in range(21,109):
+for m in range(FIRST,109):
     if black(m):
         x=sharp_x(m,j)
         # Raked nose, narrower upper playing surface and a flared foot.
@@ -47,17 +47,19 @@ for m in range(21,109):
     else:
         x=-half+(j+.5)*pitch
         a=x-11.44;b=x+11.44
-        left=sharp_x(m-1,j)+6.35 if m>21 and black(m-1) else a
+        left=sharp_x(m-1,j)+6.35 if m>FIRST and black(m-1) else a
         right=sharp_x(m+1,j+1)-6.35 if m<108 and black(m+1) else b
         outline=[(a,27.2),(b,27.2)]
         if b!=right:outline.extend([(b,75.6),(right,75.6)])
         outline.extend([(right,173.6),(left,173.6)])
         if left!=a:outline.extend([(left,75.6),(a,75.6)])
-        slab('Natural_%03d'%m,'ivory',outline,709,31,.64,'Keyboard')
-        box('Lip_%03d'%m,'ivory',a+.03,24.9,737.55,22.82,2.3,2.45,.55,'Keyboard')
+        # The keys below A0 are black, so that a pianist does not lose the way.
+        top='ivory' if m>=21 else 'ebony'
+        slab('Natural_%03d'%m,top,outline,709,31,.64,'Keyboard')
+        box('Lip_%03d'%m,top,a+.03,24.9,737.55,22.82,2.3,2.45,.55,'Keyboard')
         j+=1
     keys.append((m,x))
-assert j==52
+assert j==52+(5 if MORE else 0)
 # The removable shelf, its shallow moulding, a pencil rail and the panel.
 box('Desk_shelf','ink',-724,237,965,1448,258,26,3.3,'Music_desk')
 box('Desk_ledge','satin',-439,249,991,878,106,14,3.6,'Music_desk')

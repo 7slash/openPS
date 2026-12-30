@@ -1,7 +1,7 @@
 """Poses and the native player's note and string overlays."""
 appviews=('open','half','shut','front-open','front-half','front-shut')
-side=camera('Instrument',44,19.8,8.75,(-.116,1.085,.66),4.14)
-front=camera('At the keys',0,36,3.25,(0,.472,.842),2.075)
+side=camera('Instrument',44,19.8,8.75,*VIEW_SIDE)
+front=camera('At the keys',0,36,3.25,*VIEW_FRONT)
 # Use additional vertical headroom in tall windows. The host draws the
 # instrument behind the top and bottom bars with a fixed horizontal scale.
 front.data.sensor_fit='HORIZONTAL'
@@ -45,7 +45,8 @@ bpy.context.view_layer.update()
 collections["Reflection cards"].hide_viewport=True
 orig={o:o.matrix_world.copy() for o in S.objects}
 desk_parts=[o for o in collections['Music_desk'].objects if o.name!='Desk_shelf' and not o.hide_render]
-pivot=V((-.8,0,1.006))
+pivot=V((-.8-WIDER*.001,0,1.006))
+STAY=[V((.680+WIDER*.001,.771,.948)),V((.28,.820,1.679))+(lidpt(1272,820,-6)-V((-800+1272*cos(radians(32)),820,1006+1272*sin(radians(32))))-V((6*sin(radians(32)),0,-6*cos(radians(32)))))*.001]
 def around(p,m):
     return Matrix.Translation(p)@m@Matrix.Translation(-V(p))
 def pose(n):
@@ -66,7 +67,7 @@ def pose(n):
                 o.matrix_world=hinge@orig[o]
                 if closed and o.name=='Front_leaf':o.matrix_world=fold@o.matrix_world
             if g=='Stay' and lid=='half' and o.name not in ('Stick_socket','Prop_corbel'):
-                bottom=V((.680,.771,.948));before=V((.28,.820,1.679))-bottom
+                bottom=STAY[0];before=STAY[1]-bottom
                 after=lidpt(1272,820,-6,15)*.001-bottom
                 rot=before.rotation_difference(after).to_matrix().to_4x4()
                 o.matrix_world=around(bottom,rot@Matrix.Scale(after.length/before.length,4))@orig[o]
@@ -117,6 +118,8 @@ def marks(n):
         length=((project(b)-project(a))*size).length
         steps=max(2,math.ceil(3*length))
         def visible(t):
+            at=project(a+delta*t)
+            if not (0<at.x<1 and 0<at.y<1):return False
             ray=(a+delta*t-eye).normalized()
             hit,_,_,idx,owner,_=S.ray_cast(graph,eye,ray,distance=S.camera.data.clip_end)
             return hit and owner in wire_owner and wire_owner[owner].get(idx)==name
@@ -145,7 +148,7 @@ def marks(n):
                 yield p,q,diameter
 
 
-    fallboard=177
+    fallboard=177;ledge=KEYBOARD+2.5
     def key_surface(i,m,x,reflected=False):
         # Trace the reflection from the virtual eye behind the fallboard.
         camera=S.camera.location*1000
@@ -162,7 +165,7 @@ def marks(n):
         if S.camera==front:
             shift=(x-camera.x)*slope
             lo,hi=left,right
-            if m>21 and m%12 in (2,4,7,9,11):
+            if m>FIRST and m%12 in (2,4,7,9,11):
                 lo=layout['keys'][i-1][1]+max(6.6,5.25+shift)
             if m<108 and m%12 in (0,2,5,7,9):
                 hi=layout['keys'][i+1][1]-max(6.6,5.25-shift)
@@ -172,18 +175,18 @@ def marks(n):
         elif reflected:
             # The treble scroll masks the last few millimetres of the
             # fallboard. Only the inside edge of C8 clears the end block.
-            limit=702
+            limit=702+WIDER
             tilt=(camera.x-limit)/(fallboard-camera.y)
             nose=max(27,fallboard-(limit-left-1)/tilt)
             if m==108:
                 nose,shoulder=76,150
-                right=620-(camera.x-620)*14/(camera.z-754)
+                right=ledge-(camera.x-ledge)*14/(camera.z-754)
             def edge(y):return min(right,limit-(fallboard-y)*tilt)
             assert left<edge(nose) and nose<shoulder
             outline=[(left,nose),(edge(nose),nose),(edge(shoulder),shoulder),(left,shoulder)]
         else:
             # Only the lip is exposed in Side. The end block clips C8.
-            def edge(px):return min(74.5,25+(620-px)*(25-camera.y)/(camera.x-620))
+            def edge(px):return min(74.5,25+(ledge-px)*(25-camera.y)/(camera.x-ledge))
             outline=[(left,26),(right,26),(right,edge(right)),(left,edge(left))]
         return [(px,py,740) for px,py in outline]
 
@@ -191,8 +194,8 @@ def marks(n):
     for name,_,_,_,key_index in scale['wires']:
         assert name in wire_paths
         courses[key_index].append(name)
-    assert len(wire_paths)==len(scale['wires'])==243
-    assert len(layout['keys'])==len(runs)==88
+    assert len(wire_paths)==len(scale['wires'])==WIRES
+    assert len(layout['keys'])==len(runs)==KEYS
     count=lit=0
     for i,((m,x),(_,_,unisons)) in enumerate(zip(layout['keys'],runs)):
         key=key_surface(i,m,x)
@@ -213,6 +216,6 @@ def marks(n):
                 point2(c)
                 point2(d)
                 data.extend(struct.pack('<H',round(65535*width)))
-    print('Visible wires',n,lit,'of 243 in',count,'spans',flush=True)
+    print('Visible wires',n,lit,'of',WIRES,'in',count,'spans',flush=True)
     assert (count>0)==(not n.endswith('shut'))
     (dest/(os.environ.get('TAG','')+n+'.marks')).write_bytes(data)

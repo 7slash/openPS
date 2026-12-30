@@ -14,14 +14,15 @@ pub(super) struct Keybed {
 }
 
 impl Keybed {
-    pub fn new() -> Self {
+    pub fn new(count: usize) -> Self {
         // The rectangular bending shape separates into a function of
         // key position and a function of the depth of the loaded rail.
-        let across = (0..88)
+        let across = (0..count)
             .map(|index| {
-                let u = 0.066 + 0.868 * (index as f32 + 0.5) / 88.;
+                let index = index as f32 * 88. / count as f32;
+                let u = 0.066 + 0.868 * (index + 0.5) / 88.;
                 // Stiffer support towards the treble cheek.
-                let mobility = 1. - 0.60 * ((index as f32 - 50.) / 21.).clamp(0., 1.);
+                let mobility = 1. - 0.60 * ((index - 50.) / 21.).clamp(0., 1.);
                 std::array::from_fn(|i| mobility * (PI * (i + 1) as f32 * u).sin())
             })
             .collect();
@@ -105,7 +106,7 @@ mod tests {
 
     #[test]
     fn simultaneous_keys_add_and_clearing_discards_pending_forces() {
-        let mut bed = Keybed::new();
+        let mut bed = Keybed::new(88);
         let [a, b, both] = [(true, false), (false, true), (true, true)].map(|(low, high)| {
             bed.clear();
             if low {
@@ -131,7 +132,7 @@ mod tests {
 
     #[test]
     fn key_and_hammer_rails_excite_different_bending_shapes() {
-        let mut bed = Keybed::new();
+        let mut bed = Keybed::new(88);
         let responses = [(39, [1., 0.]), (39, [0., 1.]), (53, [1., 0.])].map(|(index, load)| {
             bed.clear();
             assert_eq!(bed.radiate(), [0.; 2]);

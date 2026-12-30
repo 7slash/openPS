@@ -160,17 +160,51 @@ For the first 20 keys, the target frequency and estimated tension give the mass 
 
 ### Tuning
 
-The model keeps A4 at 440 Hz. It divides the stretched octave from A3 to A4 into 12 equal logarithmic steps. A partial is one frequency component of a note.
+From D4 up, every fundamental follows equal temperament from A4. The standard value is 440 Hz. Below D4 the fundamentals fall gradually, by 9 cents at A0. The ear takes the pitch of a bass note from its upper partials, which stiffness raises. The treble has no stretch. A stretched scale follows the inharmonic partials, but its top octaves sounded sharp.
 
-| Register | Partial of lower note | Partial of note one octave higher |
-|---|---:|---:|
-| Bass | 6 | 3 |
-| Middle | 4 | 2 |
-| From A4 up | 2 | 1 |
+The host can set A4 from 400 Hz to 480 Hz. It calculates a complete set of strings outside the audio thread and exchanges it between two audio blocks. The new strings continue the motion of the old ones. Thus, a held note glides to its new pitch.
 
-The model changes the weights of the first two pairs gradually. The maximum separation of the outer fundamentals increases from approximately 0.12 Hz to 0.31 Hz in the middle register. It decreases again by MIDI 91. Each three-wire group has an asymmetric pitch distribution and its own limit. Coupling can change the frequencies that the receivers detect.
+The maximum separation of the outer fundamentals increases from approximately 0.12 Hz to 0.31 Hz in the middle register. It decreases again by MIDI 91. Each three-wire group has an asymmetric pitch distribution and its own limit. Coupling can change the frequencies that the receivers detect.
 
 See [Shah and Välimäki’s study of treble tuning](https://doi.org/10.3390/app10061983) and the [procedure for octave tuning](https://my.ptg.org/ptgeducation/beginner/checklist/basic-tuning-skills-checklist).
+
+### Brilliance
+
+Three shelves in [voicing.rs](../src/voicing.rs) follow the radiation model at all listening positions: +1.5 dB below 150 Hz, +5.5 dB above 5 kHz, and a presence range above 1 kHz. **Hammer felt** controls this range from 0 dB to +8 dB. At **Balanced**, it is approximately +6 dB.
+
+At the **Player** position, a fourth shelf adds 5 dB above 400 Hz to the difference of the two channels. This makes the middle and the treble wider. The sum of the channels does not change.
+
+### Calibration against a real grand
+
+The first version of the model used estimates for the hammers and the losses. They are now fitted to recorded single notes of a real concert piano: the [Salamander Grand Piano V3](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, a Yamaha C5, CC BY 3.0. The comparison used 30 notes from A0 to C8 at four velocities. openPS contains no part of these recordings. They only supplied levels and decay rates.
+
+The CFX is longer than a C5. Thus, the target had 1.5 dB more bass and 1.5 to 4 dB more level above 2 kHz than the recordings. The recorded level at each velocity is not a calibrated value.
+
+| Quantity | Change |
+|---|---|
+| Hammer stiffness | Factors 0.5 at A0, 1.8 at E2, 2.6 at E3, 4.5 at E4, 3.3 at E5, and 1 from E6. The loose outer felt gets only the fifth root of this factor, so that soft blows stay mellow |
+| Dense felt core in the bass | 27% of its previous stiffness |
+| Loss of the upper partials, plain wires | `upper_loss` in [strings.rs](../src/strings.rs), from 0.00008 to 0.0075 per second and hertz above the fundamental |
+| Loss of the short treble wires | `end_loss`, 1.4 per second at C6 to 5 per second at C8. Before, the top octaves continued to sound for much longer than real strings |
+| Long bass wires | Pin mobility up to 38% lower and 26% less loss of the upper partials. The bass sustains longer |
+| Knock of the action | Up to 2 times stronger in the case and the soundboard for the treble keys |
+
+The mean error in twelve frequency bands decreased from 5.5 dB to approximately 4.4 dB at medium velocity. From C3 to C7, most of the first six partials are within 6 dB of the recordings. Two old test limits asked for a treble sustain that no recorded note had. They now follow the recordings.
+
+Measurements in this document from version 0.8.0 and earlier do not include these changes.
+
+### Four pianos
+
+[make.rs](../src/make.rs) describes each piano. The CFX is the reference. The other pianos have ratios to it for the length, core and tension of the strings, the hammers, the strike line, the losses, the unisons, the grip of the bridge, the soundboard and the voicing.
+
+| Piano | Source of the ratios |
+|---|---|
+| Steinway D-274 | Differences between recorded single notes of a D-274 and a Yamaha concert grand, smoothed |
+| Yamaha CFX | The model in the rest of this document |
+| Fazioli F278 | Recorded single notes of a nine-foot Fazioli, in the same way |
+| Bösendorfer 290 Imperial | Published dimensions and stringing, and the usual description of its tone. No free recording was available |
+
+The Imperial has nine more keys, from C0 to G♯0. The pianos do not copy one particular instrument, and no manufacturer took part. openPS contains no recordings.
 
 ### Transverse vibration
 
@@ -209,6 +243,8 @@ Each mode also has a sensitivity of `1/(1 + Bn²)`. As the wire loses energy, it
 ### Sympathetic vibration and duplex segments
 
 An open wire without a strike uses up to 12 primary modes. Motion of the supports can excite these modes. From F6 (MIDI 89) through C8, the 20 highest notes have no dampers.
+
+Neighbouring keys pull on the same wooden bridge cap. Part of the local yielding of a bearing (`SHARED_BEARING`) thus reaches the wires of all other keys, in addition to the path through the soundboard. The same factor applies to the force and to the motion that returns, so the coupling cannot add energy. An open string answers a struck note at their common partials. The [resonance program](../examples/resonance.rs) measures the level, and a test requires that a fifth and an octave answer on all four pianos.
 
 From D4 up, each wire has a short segment beyond each support. These duplex segments can vibrate with the damper down. Each has up to four modes through 15 kHz. The front and rear losses differ. Each segment applies force to its support and receives the same support velocity as the speaking length.
 
@@ -292,6 +328,9 @@ The model uses a sound speed of 343 m/s. It continuously calculates all three st
 | **Player** | Approximately 0.7 m from the case and 1 m from the panel. The bridge path around the rim is 1.27 m. |
 | **Strings** | Two receivers inside the lid. Both use 17 cm for the common plane wave. |
 | **Hall** | A pair with smaller separation approximately 4.2 m away. Room reflections have a larger effect here. |
+| **Free** | Two ears, 18 cm apart and 1.27 m above the floor, at a place that you choose. |
+
+For **Free**, [acoustics.rs](../src/acoustics.rs) calculates the paths from both halves of the soundboard and of the action to each ear. The level decreases with the distance to the power of 0.7. The head shades the ear on the far side. At the bench and in the hall, the ratio between the ears agrees with the fixed pairs. The raised lid screens the bass side: the model keeps the long wavelengths there and decreases the rest. Close to the strings, the sound changes to the pair of **Strings**. The six first reflections of the room use the new place too. While you move the head, two fixed places crossfade in 25 ms. This prevents a change of pitch. The exponent, the shading, and the screen are estimates.
 
 Each close receiver uses an area average and eight local paths. Each path includes distance loss, angular loss, one lid reflection, and an edge contribution of opposite polarity. The model mixes fixed reflections for three lid positions to prevent pitch changes. The exposed treble end has more weight than the covered bass end.
 
@@ -604,7 +643,7 @@ A separate room check compares 0% and 46% room on all 88 keys at velocity 80. It
 
 ## Capturing the live signal
 
-The [recorder](../src/mac/recording.rs) receives stereo frames after volume control and peak limitation, before device conversion. It uses a circular buffer of 262,144 frames. See [Apple’s guidance on render callbacks](https://developer.apple.com/library/archive/qa/qa1715/_index.html).
+The [recorder](../src/host/recording.rs) receives stereo frames after volume control and peak limitation, before device conversion. It uses a circular buffer of 262,144 frames. See [Apple’s guidance on render callbacks](https://developer.apple.com/library/archive/qa/qa1715/_index.html).
 
 The audio callback stores two floating-point bit patterns per frame. One release operation publishes the frame count for the complete block. The writer uses an acquire operation before it reads the frames. After the write, it publishes the read position.
 

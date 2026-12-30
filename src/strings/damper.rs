@@ -24,7 +24,7 @@ impl Damper {
         // Effective head/lever inertia and felt compliance are estimates.
         // Bass heads have longer, heavier felts. The combined contact
         // force at SEATED balances gravity regardless of string count.
-        let rank = (note - 21) as f32 / 67.;
+        let rank = (note as f32 - 21.).max(0.) / 67.;
         // Only the part of the head moving with the contact patches
         // loads the wire modes. Estimate less participating mass as the
         // long wedges give way to shallow pads on much lighter wires.
@@ -57,6 +57,11 @@ impl Damper {
         self.speed = 0.;
         self.load = [(-self.height / SEATED).clamp(0., 1.); 3];
         self.sleeping = self.height <= -SEATED;
+    }
+
+    /// Height above the strings relative to a fully lifted head.
+    pub(super) fn travel(&self) -> f32 {
+        (self.height / self.support(1.)).clamp(0., 1.)
     }
 
     pub(super) fn can_rest(&self, lift: f32) -> bool {
@@ -177,11 +182,16 @@ impl Damper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Make;
     use crate::strings::{Course, Scale};
+
+    fn course(note: u8) -> Course {
+        Course::new(note, Scale::new(note, Make::Yamaha.traits()), Make::Yamaha)
+    }
 
     #[test]
     fn a_node_under_the_middle_of_the_pad_still_makes_contact() {
-        let mut c = Course::new(60, Scale::new(60));
+        let mut c = course(60);
         let lift = 0.57;
         c.settle_damper(lift);
         let wire = &mut c.wires[0];
@@ -207,7 +217,7 @@ mod tests {
 
     #[test]
     fn a_large_excursion_moves_the_head_and_excites_other_partials() {
-        let mut c = Course::new(52, Scale::new(52));
+        let mut c = course(52);
         let lift = 0.57;
         c.settle_damper(lift);
         let floor = c.damper.height;
@@ -229,7 +239,7 @@ mod tests {
     #[test]
     fn release_velocity_changes_the_time_of_seating() {
         let times = [0, 64, 127].map(|velocity| {
-            let mut c = Course::new(60, Scale::new(60));
+            let mut c = course(60);
             c.press(60, false);
             for _ in 0..4800 {
                 c.step([0.; 3], 0., 1.);
@@ -247,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_partly_lifted_damper_clears_the_ring_after_initial_contact() {
-        let mut c = Course::new(52, Scale::new(52));
+        let mut c = course(52);
         c.press(100, false);
         for _ in 0..4800 {
             c.step([0.; 3], 0., 1.);

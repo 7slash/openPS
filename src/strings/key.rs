@@ -17,7 +17,7 @@ impl Key {
         // balance weights along the keyboard with a small mass gradient.
         let raised = matches!(note % 12, 1 | 3 | 6 | 8 | 10);
         let length: f32 = if raised { 0.936 } else { 1. };
-        let mass = 1.14 - 0.26 * (note - 21) as f32 / 87.;
+        let mass = 1.14 - 0.26 * (note as f32 - 21.) / 87.;
         let bend = 1. / (length * length * mass.sqrt());
         // First bending and twisting modes, second bending mode, and
         // two estimates for the upper flexural modes of a tapered beam.
